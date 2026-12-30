@@ -8,7 +8,7 @@ ApplicationWindow {
     height: 740
     minimumWidth: 780
     minimumHeight: 560
-    visible: true
+    visible: !Core.quiet
     title: "Louhos"
     color: Theme.bgDark
 
@@ -19,6 +19,11 @@ ApplicationWindow {
 
     function home() { page = "library"; openId = "" }
 
+    Binding { target: Theme; property: "pal"; value: ColorScheme.colors }
+    Binding { target: ColorScheme; property: "mode"; value: Core.colourMode }
+    Binding { target: ColorScheme; property: "screenName"; value: win.screen ? win.screen.name : "" }
+    Component.onCompleted: ColorScheme.refresh()
+
     // A running game keeps Louhos alive in the background so its playtime and log aren't lost.
     onClosing: close => {
         if (Core.running > 0) { close.accepted = false; win.hide() }
@@ -27,6 +32,8 @@ ApplicationWindow {
     Connections {
         target: Core
         function onRunningChanged() { if (Core.running === 0 && !win.visible) Qt.quit() }
+        function onNeedWindow() { if (!win.visible) { win.show(); win.requestActivate() } }
+        function onOpenInstance(id) { win.openInstance(id) }
         function onShowWindow() { win.show(); win.raise(); win.requestActivate() }
         function onMessage(text, error, instanceId) {
             snack.target = instanceId

@@ -174,7 +174,12 @@ void InstanceStore::finish(const QString &id)
 {
     const int n = index(id);
     if (n < 0) return;
-    if (save(m_list.at(n))) QFile::remove(root() + u'/' + id + Unfinished);
+    if (save(m_list.at(n))) {
+        QFile::remove(root() + u'/' + id + Unfinished);
+        // Programs like Pelihalli watch the folder of instances. Only now is there something to see.
+        QFile nudge(root() + QStringLiteral("/.changed"));
+        if (nudge.open(QIODevice::WriteOnly)) nudge.remove();
+    }
     setState(id, QStringLiteral("idle"));
 }
 

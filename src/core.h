@@ -36,10 +36,13 @@ class Core : public QObject
     Q_PROPERTY(int running READ running NOTIFY runningChanged) // games open right now, and backups after them
     Q_PROPERTY(int systemMemoryMb READ systemMemoryMb CONSTANT)
     Q_PROPERTY(int defaultMemoryMb READ defaultMemoryMb WRITE setDefaultMemoryMb NOTIFY settingsChanged)
+    Q_PROPERTY(QString colourMode READ colourMode WRITE setColourMode NOTIFY settingsChanged) // wallpaper or tokyonight
+    Q_PROPERTY(bool quiet READ quiet CONSTANT) // started by another program to play: the window waits until it's needed
     Q_PROPERTY(QString dataDir READ dataDir CONSTANT)
     Q_PROPERTY(QString appVersion READ appVersion CONSTANT)
 public:
-    explicit Core(QObject *parent = nullptr);
+    // No default for the parent: with one, QML would make a second Core instead of asking create().
+    explicit Core(QObject *parent);
     ~Core() override;
     static Core *create(QQmlEngine *, QJSEngine *);
     static Core *self;
@@ -57,6 +60,12 @@ public:
     int systemMemoryMb() const;
     int defaultMemoryMb() const;
     void setDefaultMemoryMb(int mb);
+    QString colourMode() const { return m_settings.value(QStringLiteral("look/colours"), QStringLiteral("wallpaper")).toString(); }
+    void setColourMode(const QString &m);
+    bool quiet() const { return m_quiet; }
+    // What the command line asks for: "--launch <instance>", "--show <instance>", or nothing. Also from a second start.
+    void command(const QStringList &args, bool first);
+    void expect(const QStringList &args) { m_quiet = args.value(0) == QLatin1String("--launch") && m_instances.find(args.value(1)); } // before there's a window
     QString dataDir() const { return Util::dataDir(); }
     QString appVersion() const { return QStringLiteral(LOUHOS_VERSION); }
 
@@ -77,6 +86,9 @@ signals:
     void settingsChanged();
     void message(const QString &text, bool error, const QString &instanceId);
     void showWindow();
+    void needWindow(); // only if it isn't there
+    void openInstance(const QString &id);
+    void quitWanted();
     void crashChanged(const QString &id);
 
 private:
@@ -106,7 +118,9 @@ private:
     Shots m_shots;
     Packs m_packs;
     QHash<QString, QVariantList> m_crashes;
+    bool m_quiet = false;
     Accounts m_accounts;
     QHash<QString, Run> m_runs;
     QHash<QString, GameLog *> m_logs;
 };
+static_assert(!std::is_default_constructible_v<Core>);

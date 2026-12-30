@@ -22,6 +22,8 @@ Item {
                     required property int index
                     required property string uuid
                     required property string name
+                    required property string head
+                    leading: Head { width: 40; height: 40; path: row.head; name: row.name }
                     readonly property bool on: root.accounts.current === uuid
                     first: index === 0
                     last: index === list.count - 1

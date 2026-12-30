@@ -3,6 +3,7 @@
 #include "standin.h"
 #include <QBuffer>
 #include <QDirIterator>
+#include <QPainter>
 #include <QSignalSpy>
 #include <QTemporaryDir>
 #include <QUrlQuery>
@@ -1082,11 +1083,63 @@ private slots:
         QVERIFY2(m_core->accounts()->error().contains(says), qPrintable(m_core->accounts()->error()));
     }
 
+    void faces()
+    {
+        QImage skin(64, 64, QImage::Format_ARGB32);
+        skin.fill(Qt::transparent);
+        QPainter p(&skin);
+        p.fillRect(8, 8, 8, 8, Qt::red);    // face
+        p.fillRect(40, 8, 8, 4, Qt::blue);  // hair, over its upper half
+        p.fillRect(16, 8, 8, 8, Qt::green); // side of the head
+        p.end();
+        const QImage f = Accounts::face(skin);
+        QCOMPARE(f.size(), QSize(128, 128));
+        QCOMPARE(f.pixelColor(127, 10), QColor(Qt::blue));
+        QCOMPARE(f.pixelColor(127, 120), QColor(Qt::red));
+        QVERIFY(Accounts::face(QImage()).isNull() && Accounts::face(QImage(10, 10, QImage::Format_RGB32)).isNull());
+
+        QByteArray png;
+        QBuffer b(&png);
+        skin.save(&b, "PNG");
+        m_net.files["/textures.minecraft.net/texture/abc"] = png;
+        auto profile = [this](const QByteArray &url) {
+            const QByteArray t = StandIn::json({ { "textures", O{ { "SKIN", O{ { "url", QString::fromLatin1(url) } } } } } });
+            m_net.files["/sessionserver.mojang.com/session/minecraft/profile/abc123"] = StandIn::json({ { "properties", A{ O{ { "name", "textures" }, { "value", QString::fromLatin1(t.toBase64()) } } } } });
+        };
+        Accounts *a = m_core->accounts();
+        QVERIFY(a->currentHead().isEmpty());
+        profile("https://example.com/texture/abc"); // only from Mojang's own server
+        a->fetchHeads();
+        QTest::qWait(200);
+        QVERIFY(a->currentHead().isEmpty());
+        profile("http://textures.minecraft.net/texture/abc");
+        a->fetchHeads();
+        QTRY_VERIFY(!a->currentHead().isEmpty());
+        QCOMPARE(QImage(a->currentHead()).size(), QSize(128, 128));
+    }
+
     void signOut()
     {
         m_core->accounts()->signOut("abc123");
         QCOMPARE(m_core->accounts()->count(), 0);
         QTRY_VERIFY(!QFileInfo::exists(Util::path("accounts/abc123.secret")));
+        QCOMPARE(QDir(Util::path("accounts")).entryList({ "*.png" }).size(), 0);
+    }
+
+    void fromOutside()
+    {
+        QSignalSpy open(m_core, &Core::openInstance), show(m_core, &Core::showWindow), msg(m_core, &Core::message);
+        m_core->command({ "--launch", "survival-world" }, false);
+        QCOMPARE(m_core->instances()->get("survival-world").value("state_").toString(), QString("preparing"));
+        waitFor("survival-world", "idle");
+        QVERIFY(msg.isEmpty() && show.isEmpty()); // no window needed
+        m_core->command({ "--show", "survival-world" }, false);
+        QCOMPARE(open.size(), 1);
+        QCOMPARE(show.size(), 1);
+        m_core->command({ "--launch", "nope" }, true);
+        QCOMPARE(msg.size(), 1);
+        m_core->command({}, false); // started a second time
+        QCOMPARE(show.size(), 2);
     }
 
     // Last: from here on there's no network at all.
@@ -1094,7 +1147,7 @@ private slots:
     {
         m_net.close();
         for (QTcpSocket *s : m_net.findChildren<QTcpSocket *>()) s->abort();
-        Core fresh; // a new start of the app
+        Core fresh(nullptr); // a new start of the app
         m_core = &fresh;
         QCOMPARE(fresh.versions()->count(), 2); // from the copy on disk
         QVERIFY(fresh.instances()->find("survival-world"));

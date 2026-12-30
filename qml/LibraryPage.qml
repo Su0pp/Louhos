@@ -16,6 +16,14 @@ Item {
         font.weight: Font.Medium
     }
 
+    AccountMenu {
+        visible: !hint.visible
+        anchors { right: parent.right; rightMargin: 28; verticalCenter: heading.verticalCenter }
+        z: 1
+        onManage: root.signInWanted()
+        onAdd: { root.signInWanted(); Core.accounts.signIn() }
+    }
+
     // Shown until somebody signs in
     Rectangle {
         id: hint

@@ -41,8 +41,10 @@ account that owns Minecraft: Java Edition. Without one, only Minecraft's own dem
 - Your own picture for an instance, or one of the built-in looks
 - The Java version each Minecraft version asks for, downloaded from Mojang
 - Every downloaded game file checked against its published checksum where there is one, and a repair button that checks them again
-- Sign-in with Microsoft in your browser, with more than one account
+- Sign-in with Microsoft in your browser. With more than one account, you switch between them on the library page
 - Memory, window size, Java arguments, wrapper command (such as `gamemoderun`) and Java for each instance
+- Colours from the wallpaper set by NewShell or hyprpaper, or plain Tokyo Night
+- Instances in [Pelihalli](https://github.com/Su0pp/Pelihalli)'s library, and starting them from scripts or shortcuts
 - The game's log, playtime, and starting offline once a version is installed and you have signed in
 
 ## Roadmap
@@ -53,7 +55,17 @@ account that owns Minecraft: Java Edition. Without one, only Minecraft's own dem
 - [x] **3. Modpacks:** installing them from Modrinth, updating mods, importing instances from Prism Launcher
       and the official launcher
 - [x] **4. Around the game:** worlds and backups, screenshots, help with reading crashes, updating a whole modpack
-- [ ] **5. Integration:** starting instances from [Pelihalli](https://github.com/Su0pp/Pelihalli), colours from the wallpaper
+- [x] **5. Integration:** starting instances from [Pelihalli](https://github.com/Su0pp/Pelihalli), colours from the wallpaper
+
+## Starting an instance from elsewhere
+
+```sh
+louhos --launch my-world    # play it
+louhos --show my-world      # open its page
+```
+
+The name is that of the instance's folder. When Louhos isn't open yet, `--launch` keeps its window hidden, unless there's
+something to download or to tell you, and Louhos closes when the game ends. Pelihalli uses the same commands.
 
 ## Sign-in and privacy
 
@@ -65,7 +77,8 @@ permission, Xbox Live sign-in (`XboxLive.signin`), and for staying signed in (`o
 
 The sign-in is kept in your desktop's keyring, or in a file only you can read if there is no keyring. It is sent
 only to Microsoft, Xbox Live and Minecraft services. Louhos has no server of its own and collects no data. Mod
-searches, and the checksums of installed mods when looking for updates, go to Modrinth without your account.
+searches, and the checksums of installed mods when looking for updates, go to Modrinth without your account. The faces of
+accounts come from their public skins at Mojang.
 Signing out in Louhos deletes it from your computer. You can also remove Louhos' access at
 [account.live.com/consent/Manage](https://account.live.com/consent/Manage).
 

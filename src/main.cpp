@@ -3,6 +3,8 @@
 
 #include <QGuiApplication>
 #include <QIcon>
+#include <QJsonArray>
+#include <QJsonDocument>
 #include <QLocalServer>
 #include <QLocalSocket>
 #include <QQmlApplicationEngine>
@@ -42,7 +44,13 @@ int main(int argc, char *argv[])
 {
     for (int i = 1; i < argc; ++i) {
         if (!std::strcmp(argv[i], "--version") || !std::strcmp(argv[i], "-v")) { std::printf("louhos %s\n", LOUHOS_VERSION); return 0; }
-        if (!std::strcmp(argv[i], "--help") || !std::strcmp(argv[i], "-h")) { std::puts("Usage: louhos [--version]"); return 0; }
+        if (!std::strcmp(argv[i], "--help") || !std::strcmp(argv[i], "-h")) {
+            std::puts("Usage: louhos                      open Louhos\n"
+                      "       louhos --launch INSTANCE    play an instance, by the name of its folder\n"
+                      "       louhos --show INSTANCE      open an instance's page\n"
+                      "       louhos --version");
+            return 0;
+        }
     }
     QGuiApplication app(argc, argv);
     QGuiApplication::setOrganizationName(QStringLiteral("louhos"));
@@ -58,16 +66,37 @@ int main(int argc, char *argv[])
     const QString name = QStringLiteral("louhos-%1-%2").arg(getuid()).arg(qHash(Util::dataDir(), 0), 0, 16);
     QLocalSocket other;
     other.connectToServer(name);
-    if (other.waitForConnected(300)) return 0;
+    const QStringList args = app.arguments().mid(1);
+    if (other.waitForConnected(300)) {
+        // The token lets the first one come forward on Wayland, where a window can't do that by itself.
+        QStringList say = args.mid(0, 2);
+        while (say.size() < 2) say << QString();
+        say << qEnvironmentVariable("XDG_ACTIVATION_TOKEN");
+        other.write(QJsonDocument(QJsonArray::fromStringList(say)).toJson(QJsonDocument::Compact) + '\n');
+        other.waitForBytesWritten(1000);
+        other.disconnectFromServer();
+        return 0;
+    }
     QLocalServer::removeServer(name);
     QLocalServer server;
     server.setSocketOptions(QLocalServer::UserAccessOption);
     server.listen(name);
 
-    Core core;
+    Core core(nullptr);
+    core.expect(args);
     QObject::connect(&server, &QLocalServer::newConnection, &core, [&] {
-        while (QLocalSocket *s = server.nextPendingConnection()) s->deleteLater();
-        emit core.showWindow();
+        while (QLocalSocket *s = server.nextPendingConnection()) {
+            QObject::connect(s, &QLocalSocket::disconnected, s, &QObject::deleteLater);
+            auto read = [s, &core] {
+                if (!s->canReadLine()) return;
+                QStringList said;
+                for (const QJsonValue &v : QJsonDocument::fromJson(s->readLine(65536)).array()) said << v.toString();
+                if (!said.value(2).isEmpty()) qputenv("XDG_ACTIVATION_TOKEN", said.value(2).toUtf8());
+                core.command(said.mid(0, said.value(0).isEmpty() ? 0 : 2), false);
+            };
+            QObject::connect(s, &QLocalSocket::readyRead, &core, read);
+            read(); // may have come already
+        }
     });
 
     Pictures pictures;
@@ -77,5 +106,7 @@ int main(int argc, char *argv[])
     engine.addImportPath(QStringLiteral("qrc:/qt/qml"));
     QObject::connect(&engine, &QQmlApplicationEngine::objectCreationFailed, &app, [] { QCoreApplication::exit(1); }, Qt::QueuedConnection);
     engine.load(QUrl(QStringLiteral("qrc:/qt/qml/Louhos/Main.qml")));
+    // Used up by the first window; a game started from here mustn't inherit it.
+    core.command(args, true);
     return app.exec();
 }

@@ -4,6 +4,10 @@
 
 #include <QCryptographicHash>
 #include <QDesktopServices>
+#include <QDir>
+#include <QFile>
+#include <QFileInfo>
+#include <QPainter>
 #include <QJsonArray>
 #include <QJsonDocument>
 #include <QNetworkReply>
@@ -46,12 +50,12 @@ Accounts::Accounts(QNetworkAccessManager *net, const QString &clientId, QObject 
     connect(&m_server6, &QTcpServer::newConnection, this, &Accounts::incoming);
 }
 
-QHash<int, QByteArray> Accounts::roleNames() const { return { { Qt::UserRole, "uuid" }, { Qt::UserRole + 1, "name" } }; }
+QHash<int, QByteArray> Accounts::roleNames() const { return { { Qt::UserRole, "uuid" }, { Qt::UserRole + 1, "name" }, { Qt::UserRole + 2, "head" } }; }
 
 QVariant Accounts::data(const QModelIndex &i, int role) const
 {
     if (!i.isValid() || i.row() >= m_list.size()) return {};
-    return role == Qt::UserRole ? m_list.at(i.row()).uuid : role == Qt::UserRole + 1 ? m_list.at(i.row()).name : QVariant();
+    return role == Qt::UserRole ? m_list.at(i.row()).uuid : role == Qt::UserRole + 1 ? m_list.at(i.row()).name : role == Qt::UserRole + 2 ? headOf(m_list.at(i.row()).uuid) : QVariant();
 }
 
 QString Accounts::currentName() const
@@ -87,6 +91,7 @@ void Accounts::signOut(const QString &uuid)
         break;
     }
     Keyring::remove(uuid);
+    if (const QString h = headOf(uuid); !h.isEmpty()) QFile::remove(h);
     if (m_current == uuid) m_current = m_list.isEmpty() ? QString() : m_list.first().uuid;
     saveList();
     emit changed();
@@ -104,6 +109,65 @@ void Accounts::store(const Account &a, const Tokens &t)
     endResetModel();
     saveList();
     emit changed();
+    fetchHead(a.uuid);
+}
+
+// ---- Faces. Skins are public, so this needs no sign-in.
+
+QString Accounts::headOf(const QString &uuid)
+{
+    if (uuid.isEmpty()) return {};
+    // Named by time as well, so a new one isn't mistaken for a remembered old one.
+    const QFileInfoList all = QDir(Util::path(QStringLiteral("accounts"))).entryInfoList({ uuid + QStringLiteral("-*.png") }, QDir::Files, QDir::Time);
+    return all.isEmpty() ? QString() : all.first().absoluteFilePath();
+}
+
+QImage Accounts::face(const QImage &skin)
+{
+    if (skin.width() < 64 || skin.height() < 32 || skin.width() % 64) return {};
+    const int u = skin.width() / 64; // some mods allow bigger ones
+    QImage out = skin.copy(8 * u, 8 * u, 8 * u, 8 * u).convertToFormat(QImage::Format_ARGB32_Premultiplied);
+    QPainter p(&out);
+    p.drawImage(0, 0, skin.copy(40 * u, 8 * u, 8 * u, 8 * u)); // hat or hair, over it
+    p.end();
+    return out.scaled(128, 128, Qt::IgnoreAspectRatio, Qt::FastTransformation);
+}
+
+void Accounts::fetchHeads()
+{
+    for (const Account &a : std::as_const(m_list)) {
+        const QString have = headOf(a.uuid);
+        if (have.isEmpty() || QFileInfo(have).lastModified().daysTo(QDateTime::currentDateTime()) >= 1) fetchHead(a.uuid);
+    }
+}
+
+void Accounts::fetchHead(const QString &uuid)
+{
+    QNetworkReply *r = m_net->get(Util::request(QUrl(QStringLiteral("https://sessionserver.mojang.com/session/minecraft/profile/") + uuid)));
+    connect(r, &QNetworkReply::finished, this, [this, r, uuid] {
+        r->deleteLater();
+        QUrl url;
+        for (const QJsonValue &v : QJsonDocument::fromJson(r->readAll()).object().value(QLatin1String("properties")).toArray()) {
+            if (v.toObject().value(QLatin1String("name")).toString() != QLatin1String("textures")) continue;
+            const QByteArray t = QByteArray::fromBase64(v.toObject().value(QLatin1String("value")).toString().toLatin1());
+            url = QUrl(QJsonDocument::fromJson(t).object().value(QLatin1String("textures")).toObject().value(QLatin1String("SKIN")).toObject().value(QLatin1String("url")).toString());
+        }
+        if (url.host() != QLatin1String("textures.minecraft.net")) return; // none of their own
+        url.setScheme(QStringLiteral("https"));
+        QNetworkReply *p = m_net->get(Util::request(url));
+        connect(p, &QNetworkReply::finished, this, [this, p, uuid] {
+            p->deleteLater();
+            const QImage f = face(QImage::fromData(p->readAll()));
+            const bool still = std::any_of(m_list.cbegin(), m_list.cend(), [&](const Account &a) { return a.uuid == uuid; });
+            if (f.isNull() || !still) return;
+            const QString old = headOf(uuid), to = Util::path(QStringLiteral("accounts/%1-%2.png").arg(uuid, QString::number(QDateTime::currentMSecsSinceEpoch(), 36)));
+            if (!f.save(to, "PNG")) return;
+            if (!old.isEmpty() && old != to) QFile::remove(old);
+            for (int i = 0; i < m_list.size(); ++i)
+                if (m_list.at(i).uuid == uuid) emit dataChanged(index(i), index(i));
+            emit changed();
+        });
+    });
 }
 
 // ---- Signing in

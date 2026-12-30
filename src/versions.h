@@ -27,6 +27,7 @@ public:
     QHash<int, QByteArray> roleNames() const override;
     int count() const { return int(m_rows.size()); }
 
+    bool busy() const { return m_busy; }
     QString latest(bool snapshot) const;
     Entry find(const QString &id) const;
     void setSearch(const QString &s);

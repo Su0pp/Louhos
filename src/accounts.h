@@ -1,6 +1,7 @@
 #pragma once
 #include <QAbstractListModel>
 #include <QDateTime>
+#include <QImage>
 #include <QJsonObject>
 #include <QNetworkAccessManager>
 #include <QTcpServer>
@@ -20,6 +21,7 @@ class Accounts : public QAbstractListModel
     Q_PROPERTY(int count READ count NOTIFY changed)
     Q_PROPERTY(QString current READ current WRITE setCurrent NOTIFY changed)
     Q_PROPERTY(QString currentName READ currentName NOTIFY changed)
+    Q_PROPERTY(QString currentHead READ currentHead NOTIFY changed)
     Q_PROPERTY(bool signingIn READ signingIn NOTIFY signInChanged)
     Q_PROPERTY(QString step READ step NOTIFY signInChanged)
     Q_PROPERTY(QString signInUrl READ signInUrl NOTIFY signInChanged)
@@ -35,6 +37,7 @@ public:
     QString current() const { return m_current; }
     void setCurrent(const QString &uuid);
     QString currentName() const;
+    QString currentHead() const { return headOf(m_current); }
     bool signingIn() const { return m_signingIn; }
     QString step() const { return m_step; }
     QString signInUrl() const { return m_url; }
@@ -47,6 +50,9 @@ public:
     // A fresh token for the current account. An empty session name and error: nobody is signed in.
     using Ready = std::function<void(const Session &, const QString &error)>;
     void session(QObject *context, const Ready &then);
+
+    void fetchHeads(); // the player's face, from their skin
+    static QImage face(const QImage &skin);
 
 signals:
     void changed();
@@ -68,6 +74,8 @@ private:
     void endSignIn(const QString &error);
     void store(const Account &a, const Tokens &t);
     void saveList();
+    static QString headOf(const QString &uuid);
+    void fetchHead(const QString &uuid);
 
     QNetworkAccessManager *m_net;
     QString m_clientId;

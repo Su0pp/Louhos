@@ -29,6 +29,9 @@ Core::Core(QObject *parent)
     connect(&m_shots, &Shots::message, this, [this](const QString &t, bool e) { emit message(t, e, {}); });
     connect(&m_worlds, &Worlds::jobsChanged, this, &Core::runningChanged);
     m_packs.fetchPictures();
+    m_accounts.fetchHeads();
+    // An error is worth coming forward for, also when only another program asked to play.
+    connect(this, &Core::message, this, [this](const QString &, bool error, const QString &) { if (error) emit needWindow(); });
     m_versions.refresh();
 }
 
@@ -64,6 +67,33 @@ void Core::setDefaultMemoryMb(int mb)
     if (mb == defaultMemoryMb()) return;
     m_settings.setValue(QStringLiteral("java/memoryMb"), mb);
     emit settingsChanged();
+}
+
+void Core::setColourMode(const QString &m)
+{
+    if (m == colourMode()) return;
+    m_settings.setValue(QStringLiteral("look/colours"), m);
+    emit settingsChanged();
+}
+
+void Core::command(const QStringList &args, bool first)
+{
+    const QString what = args.value(0), id = args.value(1);
+    const Instance *i = m_instances.find(id);
+    if (what == QLatin1String("--launch") && i) {
+        if (i->state == QLatin1String("idle")) {
+            play(id);
+            // Something to download, or a slow answer: show what it's waiting for.
+            QTimer::singleShot(4000, this, [this, id] {
+                const Instance *i = m_instances.find(id);
+                if (i && i->state == QLatin1String("preparing")) { emit openInstance(id); emit needWindow(); }
+            });
+        } else if (!first) { emit openInstance(id); emit showWindow(); }
+        return;
+    }
+    if (what == QLatin1String("--show") && i) emit openInstance(id);
+    else if (!what.isEmpty() && !i) emit message(tr("There's no instance called %1.").arg(id), true, {});
+    if (!first) emit showWindow();
 }
 
 GameLog *Core::log(const QString &id)
@@ -107,8 +137,16 @@ void Core::prepare(const QString &id, bool verify, const QString &world)
         drop(id);
         if (const Instance *i = m_instances.find(id)) emit message(tr("Every file of %1 is in order.").arg(i->version), false, {});
     });
-    const VersionList::Entry e = m_versions.find(i->version);
-    run.installer->start({ i->version, e.url, e.sha1, i->loader, i->loaderVersion, i->javaPath, i->gameDir(), verify });
+    auto start = [this, id, verify, installer = run.installer] {
+        const Instance *i = m_instances.find(id);
+        if (!i) return;
+        const VersionList::Entry e = m_versions.find(i->version);
+        installer->start({ i->version, e.url, e.sha1, i->loader, i->loaderVersion, i->javaPath, i->gameDir(), verify });
+    };
+    // Started by another program for the very first time: the list of versions is still on its way.
+    if (m_versions.find(i->version).url.isEmpty() && m_versions.busy())
+        connect(&m_versions, &VersionList::loaded, run.installer, start, Qt::SingleShotConnection);
+    else start();
 }
 
 void Core::drop(const QString &id, const QString &error)

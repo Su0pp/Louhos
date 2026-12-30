@@ -13,6 +13,16 @@ Item {
             MemoryField { amount: Core.defaultMemoryMb; onSaved: mb => Core.defaultMemoryMb = mb }
         }
         SettingRow {
+            title: qsTr("Colours")
+            detail: Core.colourMode === "tokyonight" ? qsTr("Tokyo Night")
+                  : ColorScheme.fromWallpaper ? qsTr("Tokyo Night, turned towards your wallpaper") : qsTr("No wallpaper was found, so this is Tokyo Night. It's read from NewShell or hyprpaper.")
+            Segmented {
+                options: [{ value: "tokyonight", text: qsTr("Tokyo Night") }, { value: "wallpaper", text: qsTr("Wallpaper") }]
+                value: Core.colourMode
+                onPicked: v => Core.colourMode = v
+            }
+        }
+        SettingRow {
             title: qsTr("Games and files")
             detail: Core.dataDir
             M3Button { style: "tonal"; icon: Icons.folder; text: qsTr("Open"); onClicked: Core.openDataFolder() }
