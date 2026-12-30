@@ -23,4 +23,7 @@ QtObject {
     }
     function big(n) { return n >= 1e6 ? (n / 1e6).toFixed(n < 1e7 ? 1 : 0) + " M" : n >= 1e3 ? Math.round(n / 1e3) + " k" : String(n) }
     function memory(mb) { return qsTr("%1 GB").arg(Number((mb / 1024).toFixed(2))) }
+    function windowNote(mode) {
+        return mode === "windowed" ? qsTr("A tiling window manager may still pick its own size.") : mode === "fullscreen" ? qsTr("At your screen's own resolution") : ""
+    }
 }

@@ -1,5 +1,6 @@
 #include "packs.h"
 #include "content.h"
+#include "history.h"
 #include "filepicker.h"
 #include "loaders.h"
 #include "modrinth.h"
@@ -484,6 +485,7 @@ void Packs::applyUpdate(const JobPtr &j, const Instance &to, const QJsonObject &
             after.insert(rel, t.sha1);
             project.insert(rel, projectOf(t.url));
         }
+        History::take(id, tr("Before updating the modpack"));
         QJsonObject idx = Content::readIndex(id);
         QSet<QString> switchedOff; // projects
         auto drop = [&](const QString &rel) {

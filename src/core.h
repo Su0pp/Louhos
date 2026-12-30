@@ -1,6 +1,8 @@
 #pragma once
 #include "accounts.h"
 #include "content.h"
+#include "history.h"
+#include "modcheck.h"
 #include "gamelog.h"
 #include "installer.h"
 #include "instances.h"
@@ -28,6 +30,11 @@ class Core : public QObject
     Q_PROPERTY(VersionList *versions READ versions CONSTANT)
     Q_PROPERTY(LoaderList *loaders READ loaders CONSTANT)
     Q_PROPERTY(Content *content READ content CONSTANT)
+    Q_PROPERTY(History *history READ history CONSTANT)
+    Q_PROPERTY(ModCheck *modCheck READ modCheck CONSTANT)
+    // { mode: auto, windowed or fullscreen, width, height }: for instances that don't say
+    Q_PROPERTY(QVariantMap defaultWindow READ defaultWindow WRITE setDefaultWindow NOTIFY settingsChanged)
+    Q_PROPERTY(QString whilePlaying READ whilePlaying WRITE setWhilePlaying NOTIFY settingsChanged) // keep, hide or close
     Q_PROPERTY(Modrinth *modrinth READ modrinth CONSTANT)
     Q_PROPERTY(Packs *packs READ packs CONSTANT)
     Q_PROPERTY(Worlds *worlds READ worlds CONSTANT)
@@ -50,6 +57,13 @@ public:
     InstanceStore *instances() { return &m_instances; }
     VersionList *versions() { return &m_versions; }
     LoaderList *loaders() { return &m_loaders; }
+    History *history() { return &m_history; }
+    ModCheck *modCheck() { return &m_modCheck; }
+    QVariantMap defaultWindow() const;
+    void setDefaultWindow(const QVariantMap &w);
+    QString whilePlaying() const { return m_settings.value(QStringLiteral("look/whilePlaying"), QStringLiteral("keep")).toString(); }
+    void setWhilePlaying(const QString &w);
+    static void writeFullscreen(const QString &gameDir, bool on); // in Minecraft's own options
     Content *content() { return &m_content; }
     Modrinth *modrinth() { return &m_modrinth; }
     Packs *packs() { return &m_packs; }
@@ -71,7 +85,8 @@ public:
 
     Q_INVOKABLE void play(const QString &id, const QString &world = {});
     // Changes version or mod loader, after backing up the worlds if asked to.
-    Q_INVOKABLE void change(const QString &id, const QVariantMap &values, bool backup);
+    // bring: its mods too, as modCheck found
+    Q_INVOKABLE void change(const QString &id, const QVariantMap &values, bool backup, bool bring = false);
     // What probably went wrong last time: { title, text, action, value }
     Q_INVOKABLE QVariantList crash(const QString &id) const { return m_crashes.value(id); }
     Q_INVOKABLE void disableMod(const QString &id, const QString &modId);
@@ -88,7 +103,7 @@ signals:
     void showWindow();
     void needWindow(); // only if it isn't there
     void openInstance(const QString &id);
-    void quitWanted();
+    void gameShown(); // its window is about to be there
     void crashChanged(const QString &id);
 
 private:
@@ -96,7 +111,7 @@ private:
         Installer *installer = nullptr;
         QProcess *process = nullptr;
         QElapsedTimer clock;
-        bool stopping = false;
+        bool stopping = false, shown = false;
         QString world;
         QDateTime started;
     };
@@ -105,6 +120,7 @@ private:
     void launch(const QString &id, const Installed &in);
     void spawn(const QString &id, const Installed &in, const Accounts::Session &s);
     void ended(const QString &id, int code, bool crashed);
+    void shown(const QString &id);
     void drop(const QString &id, const QString &error = {});
 
     QNetworkAccessManager m_net;
@@ -112,6 +128,8 @@ private:
     InstanceStore m_instances;
     VersionList m_versions;
     LoaderList m_loaders;
+    History m_history;
+    ModCheck m_modCheck;
     Content m_content;
     Modrinth m_modrinth;
     Worlds m_worlds;

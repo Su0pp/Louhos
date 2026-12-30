@@ -81,6 +81,7 @@ Item {
         Row {
             anchors.right: parent.right
             anchors.verticalCenter: parent.verticalCenter
+            IconButton { visible: root.contentTab; enabled: root.idle; icon: Icons.undo; tip: qsTr("Undo changes"); onClicked: historyDialog.start(root.game) }
             IconButton { visible: root.tab === "log"; enabled: log.count > 0; icon: Icons.copy; tip: qsTr("Copy the log"); onClicked: log.model.copyAll() }
             IconButton { icon: Icons.folder; tip: qsTr("Open its folder"); onClicked: root.contentTab ? Core.content.openFolder() : root.tab === "worlds" ? Core.worlds.openFolder() : root.tab === "shots" ? Core.shots.openFolder() : Core.instances.openFolder(root.instanceId) }
             IconButton { enabled: root.idle; icon: Icons.repair; tip: qsTr("Check and repair files"); onClicked: Core.repair(root.instanceId) }
@@ -206,20 +207,14 @@ Item {
                 }
             }
             SettingRow {
-                title: qsTr("Window size")
-                detail: qsTr("Empty lets Minecraft decide.")
-                Row {
-                    spacing: 8
-                    component Size: SettingField {
-                        property string key
-                        width: 96
-                        horizontalAlignment: TextInput.AlignHCenter
-                        validator: IntValidator { bottom: 0; top: 16384 }
-                        value: root.game[key] > 0 ? root.game[key] : ""
-                        onSaved: t => form.set(key, Number(t) || 0)
-                    }
-                    Size { key: "width"; placeholderText: qsTr("Width") }
-                    Size { key: "height"; placeholderText: qsTr("Height") }
+                title: qsTr("Window")
+                detail: Format.windowNote(root.game.window || "")
+                WindowChooser {
+                    inherits: true
+                    mode: root.game.window || ""
+                    w: root.game.width || 0
+                    h: root.game.height || 0
+                    onSaved: v => Core.instances.update(root.game.instanceId, { window: v.mode, width: v.width, height: v.height })
                 }
             }
             SettingRow {
@@ -260,6 +255,13 @@ Item {
         property string choice
         property string type
         title: qsTr("Version and mod loader")
+        readonly property var check: Core.modCheck
+        readonly property bool changes: choice !== root.game.version || loader.kind !== root.game.loader
+        readonly property bool modded: !!root.game.loader && loader.kind !== ""
+        function look() { if (opened) check.look(root.instanceId, changes && modded ? choice : "", loader.kind) }
+        onChangesChanged: look()
+        onChoiceChanged: look()
+        onOpened: look()
         function start() {
             Core.versions.search = ""
             choice = root.game.version
@@ -270,7 +272,32 @@ Item {
         contentItem: Column {
             spacing: 16
             VersionPicker { width: 560; version: versionDialog.choice; onPicked: (v, t) => { versionDialog.choice = v; versionDialog.type = t } }
-            LoaderPicker { id: loader; width: 560; game: versionDialog.choice }
+            LoaderPicker { id: loader; width: 560; game: versionDialog.choice; onKindChanged: versionDialog.look() }
+            Rectangle {
+                id: report
+                readonly property var c: versionDialog.check
+                visible: versionDialog.changes && versionDialog.modded && (c.busy || c.total > 0)
+                width: 560
+                height: verdict.height + 28
+                radius: Theme.radiusLgx
+                color: Theme.surfaceContainerLow
+                Column {
+                    id: verdict
+                    anchors { left: parent.left; leftMargin: 18; right: bring.left; rightMargin: 14; verticalCenter: parent.verticalCenter }
+                    spacing: 4
+                    function names(l) { return l.slice(0, 6).join(", ") + (l.length > 6 ? qsTr(" and %1 more").arg(l.length - 6) : "") }
+                    Label {
+                        width: parent.width; wrapMode: Text.Wrap; font.pixelSize: 14; font.weight: Font.Medium
+                        text: report.c.busy ? qsTr("Checking your mods") : report.c.error ? report.c.error
+                            : report.c.ready === report.c.total ? qsTr("All %1 mods have a version for this").arg(report.c.total) : qsTr("%1 of %2 mods have a version for this").arg(report.c.ready).arg(report.c.total)
+                    }
+                    Label { visible: !report.c.busy && !report.c.error && report.c.missing.length > 0; width: parent.width; wrapMode: Text.Wrap; lineHeight: 1.15; color: Theme.yellow; text: qsTr("Not yet: %1").arg(verdict.names(report.c.missing)) }
+                    Label { visible: !report.c.busy && !report.c.error && report.c.unknown.length > 0; width: parent.width; wrapMode: Text.Wrap; lineHeight: 1.15; color: Theme.textVariant; text: qsTr("Can't tell: %1").arg(verdict.names(report.c.unknown)) }
+                    Label { visible: bring.visible; width: parent.width; wrapMode: Text.Wrap; lineHeight: 1.15; color: Theme.textVariant; font.pixelSize: Theme.textSm
+                            text: bring.on ? qsTr("The mods change along, and those without a version are switched off. You can undo it.") : qsTr("The mods stay as they are.") }
+                }
+                Switch_ { id: bring; visible: !report.c.busy && !report.c.error && (report.c.ready > 0 || report.c.missing.length > 0); anchors { right: parent.right; rightMargin: 18; verticalCenter: parent.verticalCenter } on: true; onToggled: on = !on; Accessible.name: qsTr("Change the mods along") }
+            }
             Item {
                 visible: Core.worlds.count > 0
                 width: 560; height: 32
@@ -282,13 +309,14 @@ Item {
                 spacing: 8
                 M3Button { style: "text"; text: qsTr("Cancel"); onClicked: versionDialog.close() }
                 M3Button {
-                    enabled: loader.ready && (versionDialog.choice !== root.game.version || loader.kind !== root.game.loader || loader.version !== root.game.loaderVersion)
+                    enabled: loader.ready && !(report.visible && report.c.busy) && (versionDialog.choice !== root.game.version || loader.kind !== root.game.loader || loader.version !== root.game.loaderVersion)
                     text: qsTr("Change")
-                    onClicked: { Core.change(root.instanceId, { version: versionDialog.choice, type: versionDialog.type, loader: loader.kind, loaderVersion: loader.version }, safe.on && Core.worlds.count > 0 && versionDialog.choice !== root.game.version); versionDialog.close() }
+                    onClicked: { Core.change(root.instanceId, { version: versionDialog.choice, type: versionDialog.type, loader: loader.kind, loaderVersion: loader.version }, safe.on && Core.worlds.count > 0 && versionDialog.choice !== root.game.version, bring.visible && bring.on); versionDialog.close() }
                 }
             }
         }
     }
+    HistoryDialog { id: historyDialog }
     ShotViewer { id: viewer }
     Dialog_ {
         id: worldDialog

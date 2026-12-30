@@ -1,4 +1,5 @@
 #include "content.h"
+#include "history.h"
 #include "instances.h"
 #include "modrinth.h"
 #include "util.h"
@@ -205,6 +206,20 @@ Content::Item Content::read(const QString &path, const QString &kind)
     return i;
 }
 
+// Opening every jar takes a moment, so what they say is remembered until they change.
+Content::Item Content::known(const QString &path, const QString &kind)
+{
+    static QMutex lock;
+    static QHash<QString, Item> cache;
+    const QFileInfo f(path);
+    const QString key = f.absoluteFilePath() + u'|' + QString::number(f.size()) + u'|' + QString::number(f.lastModified().toMSecsSinceEpoch());
+    { QMutexLocker l(&lock); if (cache.contains(key)) return cache.value(key); }
+    const Item i = read(f.absoluteFilePath(), kind);
+    QMutexLocker l(&lock);
+    cache.insert(key, i);
+    return i;
+}
+
 void Content::scan()
 {
     const int gen = ++m_gen;
@@ -213,9 +228,6 @@ void Content::scan()
     emit loaded();
     QPointer<Content> self(this);
     QThreadPool::globalInstance()->start([self, gen, kind = m_kind, dir = dir(m_kind), id = m_instance] {
-        // Opening every jar takes a moment, so what they say is remembered until they change.
-        static QMutex lock;
-        static QHash<QString, Item> cache;
         const QJsonObject idx = readIndex(id);
         QVector<Item> items;
         QStringList ids;
@@ -223,14 +235,7 @@ void Content::scan()
             const QString name = plain(f.fileName());
             const bool pack = f.isDir() || name.endsWith(QLatin1String(".zip"), Qt::CaseInsensitive);
             if (kind == QLatin1String("mod") ? f.isDir() || !name.endsWith(QLatin1String(".jar"), Qt::CaseInsensitive) : !pack) continue;
-            const QString key = f.absoluteFilePath() + u'|' + QString::number(f.size()) + u'|' + QString::number(f.lastModified().toMSecsSinceEpoch());
-            Item i;
-            { QMutexLocker l(&lock); i = cache.value(key); }
-            if (i.file.isEmpty()) {
-                i = read(f.absoluteFilePath(), kind);
-                QMutexLocker l(&lock);
-                cache.insert(key, i);
-            }
+            Item i = known(f.absoluteFilePath(), kind);
             const QJsonObject o = idx.value(folder(kind) + u'/' + name).toObject();
             if (!o.isEmpty()) {
                 i.project = o.value(QLatin1String("project")).toString();
@@ -343,6 +348,7 @@ void Content::remove(const QString &file)
         if (i.file == file) gone = i;
     const QString path = Util::safeJoin(dir(m_kind), file);
     if (gone.file.isEmpty() || path.isEmpty()) return;
+    History::take(m_instance, tr("Before removing %1").arg(gone.name));
     if (!Util::trash(path)) { emit message(tr("Couldn't move %1 to the Trash.").arg(gone.name), true); return; }
     QStringList need;
     if (!gone.project.isEmpty())

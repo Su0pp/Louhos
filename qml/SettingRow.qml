@@ -11,7 +11,7 @@ Item {
     default property alias control: slot.data
     property alias leading: before.data // a picture at the start
     width: parent ? parent.width : 400
-    height: Math.max(72, texts.height + 28)
+    height: Math.max(72, texts.height + 28, slot.height + 28)
     // M3 Expressive list: one group, round on the outside
     Rectangle { visible: root.first || root.last; anchors.fill: parent; radius: Theme.radiusLgx; color: Theme.surfaceContainerLow }
     Rectangle {

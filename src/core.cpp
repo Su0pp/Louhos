@@ -16,8 +16,8 @@ static const char ClientId[] = "70fbfa01-6e08-4e09-bda1-87feab3d8a0e";
 Core *Core::self = nullptr;
 
 Core::Core(QObject *parent)
-    : QObject(parent), m_versions(&m_net), m_loaders(&m_net), m_content(&m_net, &m_instances),
-      m_modrinth(&m_net, &m_instances, &m_content), m_worlds(&m_instances), m_packs(&m_net, &m_instances, &m_loaders, &m_versions, &m_worlds),
+    : QObject(parent), m_versions(&m_net), m_loaders(&m_net), m_history(&m_instances), m_modCheck(&m_net, &m_instances),
+      m_content(&m_net, &m_instances), m_modrinth(&m_net, &m_instances, &m_content), m_worlds(&m_instances), m_packs(&m_net, &m_instances, &m_loaders, &m_versions, &m_worlds),
       m_accounts(&m_net, qEnvironmentVariable("LOUHOS_CLIENT_ID", QString::fromLatin1(ClientId)))
 {
     self = this;
@@ -27,6 +27,8 @@ Core::Core(QObject *parent)
     connect(&m_packs, &Packs::message, this, [this](const QString &t, bool e) { emit message(t, e, {}); });
     connect(&m_worlds, &Worlds::message, this, [this](const QString &t, bool e) { emit message(t, e, {}); });
     connect(&m_shots, &Shots::message, this, [this](const QString &t, bool e) { emit message(t, e, {}); });
+    connect(&m_history, &History::message, this, [this](const QString &t, bool e) { emit message(t, e, {}); });
+    connect(&m_history, &History::restored, this, [this](const QString &id) { if (id == m_content.instance()) m_content.refresh(); });
     connect(&m_worlds, &Worlds::jobsChanged, this, &Core::runningChanged);
     m_packs.fetchPictures();
     m_accounts.fetchHeads();
@@ -112,11 +114,67 @@ void Core::openDataFolder() const { QDir().mkpath(dataDir()); QDesktopServices::
 void Core::play(const QString &id, const QString &world) { prepare(id, false, world); }
 void Core::repair(const QString &id) { prepare(id, true); }
 
-void Core::change(const QString &id, const QVariantMap &values, bool backup)
+void Core::change(const QString &id, const QVariantMap &values, bool backup, bool bring)
 {
-    if (!backup) { m_instances.update(id, values); return; }
-    QString note = values.value(QStringLiteral("version")).toString();
-    m_worlds.backupAll(id, note.replace(u'/', u'-'), [this, id, values](bool ok) { if (ok) m_instances.update(id, values); });
+    const QString version = values.value(QStringLiteral("version")).toString(), loader = values.value(QStringLiteral("loader")).toString();
+    bring = bring && m_modCheck.about(id, version, loader);
+    auto go = [this, id, values, version, targets = bring ? m_modCheck.targets() : QHash<QString, QString>(), off = bring ? m_modCheck.missingFiles() : QStringList()] {
+        const Instance *i = m_instances.find(id);
+        if (!i) return;
+        History::take(id, i->version == version ? tr("Before changing the mod loader") : tr("Before changing to Minecraft %1").arg(version));
+        m_instances.update(id, values);
+        if (!targets.isEmpty() || !off.isEmpty()) m_modrinth.follow(id, targets, off);
+    };
+    if (!backup) { go(); return; }
+    m_worlds.backupAll(id, QString(version).replace(u'/', u'-'), [go](bool ok) { if (ok) go(); });
+}
+
+QVariantMap Core::defaultWindow() const
+{
+    return { { "mode", m_settings.value(QStringLiteral("window/mode"), QStringLiteral("auto")).toString() },
+             { "width", m_settings.value(QStringLiteral("window/width")).toInt() }, { "height", m_settings.value(QStringLiteral("window/height")).toInt() } };
+}
+
+void Core::setDefaultWindow(const QVariantMap &w)
+{
+    for (const char *k : { "mode", "width", "height" })
+        if (w.contains(QLatin1String(k))) m_settings.setValue(QStringLiteral("window/") + QLatin1String(k), w.value(QLatin1String(k)));
+    emit settingsChanged();
+}
+
+void Core::setWhilePlaying(const QString &w)
+{
+    if (w == whilePlaying()) return;
+    m_settings.setValue(QStringLiteral("look/whilePlaying"), w);
+    emit settingsChanged();
+}
+
+// Every version reads this one, and it's also what F11 changes. The rest of the file stays as it is.
+void Core::writeFullscreen(const QString &gameDir, bool on)
+{
+    const QString file = gameDir + QStringLiteral("/options.txt");
+    QByteArray all;
+    if (QFile f(file); f.open(QIODevice::ReadOnly)) all = f.readAll();
+    const QByteArray line = on ? "fullscreen:true" : "fullscreen:false";
+    QList<QByteArray> lines = all.split('\n');
+    bool there = false;
+    for (QByteArray &l : lines)
+        if (l.startsWith("fullscreen:")) { there = true; l = line + (l.endsWith('\r') ? "\r" : ""); }
+    if (!there) {
+        if (!on) return; // that's how it starts anyway
+        if (lines.last().isEmpty()) lines.removeLast();
+        lines << line << QByteArray();
+    }
+    const QByteArray now = lines.join('\n');
+    if (now != all) Util::writeFile(file, now);
+}
+
+void Core::shown(const QString &id)
+{
+    const auto r = m_runs.find(id);
+    if (r == m_runs.end() || r->shown || !r->process) return;
+    r->shown = true;
+    emit gameShown();
 }
 
 void Core::prepare(const QString &id, bool verify, const QString &world)
@@ -186,8 +244,13 @@ void Core::spawn(const QString &id, const Installed &in, const Accounts::Session
     l.classpath = in.classpath;
     l.logArg = in.logArg;
     l.memoryMb = i->memoryMb > 0 ? i->memoryMb : defaultMemoryMb();
-    l.width = i->width;
-    l.height = i->height;
+    const QVariantMap usual = defaultWindow();
+    const QString mode = i->window.isEmpty() ? usual.value(QStringLiteral("mode")).toString() : i->window;
+    if (mode == QLatin1String("windowed")) {
+        l.width = i->window.isEmpty() ? usual.value(QStringLiteral("width")).toInt() : i->width;
+        l.height = i->window.isEmpty() ? usual.value(QStringLiteral("height")).toInt() : i->height;
+    }
+    if (mode != QLatin1String("auto")) writeFullscreen(l.gameDir, mode == QLatin1String("fullscreen"));
     l.demo = s.uuid.isEmpty(); // nobody signed in: Minecraft's own demo mode
     l.playerName = l.demo ? QStringLiteral("Player") : s.name;
     l.uuid = l.demo ? QStringLiteral("00000000000000000000000000000000") : s.uuid;
@@ -215,7 +278,12 @@ void Core::spawn(const QString &id, const Installed &in, const Accounts::Session
     p->setArguments(cmd);
     // Its own group, so Stop also reaches a game started through a wrapper.
     p->setChildProcessModifier([] { ::setpgid(0, 0); });
-    connect(p, &QProcess::readyRead, this, [p, log] { log->feed(p->readAll()); });
+    connect(p, &QProcess::readyRead, this, [this, id, p, log] {
+        const QByteArray d = p->readAll();
+        log->feed(d);
+        // Said right before the window opens, by every version. With many mods that can take a minute.
+        if (d.contains("LWJGL")) QTimer::singleShot(2000, this, [this, id] { shown(id); });
+    });
     connect(p, &QProcess::errorOccurred, this, [this, id, p](QProcess::ProcessError e) {
         if (e != QProcess::FailedToStart) return;
         const QString why = p->errorString();
@@ -236,6 +304,7 @@ void Core::spawn(const QString &id, const Installed &in, const Accounts::Session
     m_instances.setState(id, QStringLiteral("running"));
     m_instances.started(id);
     p->start(QIODevice::ReadOnly);
+    QTimer::singleShot(60000, p, [this, id] { shown(id); }); // if it never says
     emit runningChanged();
 }
 

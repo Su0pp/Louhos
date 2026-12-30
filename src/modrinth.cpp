@@ -1,5 +1,6 @@
 #include "modrinth.h"
 #include "content.h"
+#include "history.h"
 #include "instances.h"
 #include "loaders.h"
 #include "util.h"
@@ -204,13 +205,13 @@ void Modrinth::updateAll()
     if (!all.isEmpty()) updateTo(all);
 }
 
-void Modrinth::updateTo(const QHash<QString, QString> &versions)
+Modrinth::JobPtr Modrinth::updateJob(const QString &instance, const QString &kind, const QHash<QString, QString> &versions)
 {
-    const Instance *i = m_store->find(m_content->instance());
-    if (!i || m_updating > 0) return; // one at a time: they may need the same things
+    const Instance *i = m_store->find(instance);
+    if (!i || m_updating > 0) return {}; // one at a time: they may need the same things
     auto j = std::make_shared<Job>();
     j->instance = i->id;
-    j->kind = m_content->kind();
+    j->kind = kind;
     j->project = QStringLiteral("update");
     j->game = i->version;
     j->loaders = loadersFor(j->kind, i->loader);
@@ -223,7 +224,22 @@ void Modrinth::updateTo(const QHash<QString, QString> &versions)
     ++m_updating;
     m_jobs.insert(j->instance + u'/' + j->project, j);
     emit stateChanged();
-    step(j);
+    return j;
+}
+
+void Modrinth::updateTo(const QHash<QString, QString> &versions)
+{
+    if (const JobPtr j = updateJob(m_content->instance(), m_content->kind(), versions)) step(j);
+}
+
+void Modrinth::follow(const QString &instance, const QHash<QString, QString> &versions, const QStringList &off)
+{
+    const JobPtr j = updateJob(instance, QStringLiteral("mod"), versions);
+    if (!j) { emit message(tr("The mods weren't changed, since others were being updated."), true); return; }
+    j->following = true;
+    j->off = off;
+    if (versions.isEmpty()) place(j, {}, {});
+    else step(j);
 }
 
 void Modrinth::step(const JobPtr &j)
@@ -270,25 +286,43 @@ void Modrinth::take(const JobPtr &j, const QJsonObject &v)
 
 // Puts the new files in place. Older ones of the same project go to the Trash, and one that was
 // switched off stays off. Returns the name of a file that didn't work.
-static QString moveIn(const QString &game, const QString &staging, const QJsonObject &entries)
+//
+// The same mod can be there without that project, dropped in by hand. What was asked for replaces it; what
+// only came along because something needs it doesn't, and is taken out of entries.
+static QString moveIn(const QString &game, const QString &staging, QJsonObject &entries, const QSet<QString> &asked)
 {
     static const QString off = QStringLiteral(".disabled");
     const QString instance = QFileInfo(QFileInfo(game).path()).fileName();
     QJsonObject idx = Content::readIndex(instance);
     QString wrong;
-    for (auto it = entries.begin(); it != entries.end(); ++it) {
-        const QString project = it.value().toObject().value(QLatin1String("project")).toString();
+    QMultiHash<QString, QString> there; // mod id -> file in mods/
+    for (const QString &f : QDir(game + QStringLiteral("/mods")).entryList({ QStringLiteral("*.jar"), QStringLiteral("*.jar.disabled") }, QDir::Files))
+        if (const QString mod = Content::known(game + QStringLiteral("/mods/") + f, QStringLiteral("mod")).modId; !mod.isEmpty()) there.insert(mod, f);
+    for (const QString &rel : entries.keys()) {
+        const QString project = entries.value(rel).toObject().value(QLatin1String("project")).toString();
         bool disabled = false;
+        if (rel.startsWith(QLatin1String("mods/"))) {
+            bool enough = false;
+            for (const QString &f : there.values(Content::read(staging + u'/' + rel, QStringLiteral("mod")).modId)) {
+                const QString key = QStringLiteral("mods/") + (f.endsWith(off) ? f.chopped(off.size()) : f);
+                if (idx.value(key).toObject().value(QLatin1String("project")).toString() == project) continue; // below
+                if (!asked.contains(project)) { enough = enough || !f.endsWith(off); continue; }
+                disabled = f.endsWith(off);
+                Util::trash(game + QStringLiteral("/mods/") + f);
+                idx.remove(key);
+            }
+            if (enough) { entries.remove(rel); continue; }
+        }
         for (const QString &key : idx.keys()) {
             if (idx.value(key).toObject().value(QLatin1String("project")).toString() != project) continue;
             for (const QString &file : { game + u'/' + key, game + u'/' + key + off })
                 if (QFileInfo::exists(file)) { disabled = file.endsWith(off); Util::trash(file); }
             idx.remove(key);
         }
-        const QString to = game + u'/' + it.key() + (disabled ? off : QString());
+        const QString to = game + u'/' + rel + (disabled ? off : QString());
         QDir().mkpath(QFileInfo(to).path());
         if (QFileInfo::exists(to)) Util::trash(to);
-        if (!QFile::rename(staging + u'/' + it.key(), to) && wrong.isEmpty()) wrong = it.key();
+        if (!QFile::rename(staging + u'/' + rel, to) && wrong.isEmpty()) wrong = rel;
     }
     Util::writeJson(Content::indexFile(instance), idx);
     return wrong;
@@ -303,11 +337,9 @@ void Modrinth::fetch(const JobPtr &j)
         if (!e.isEmpty()) { end(j, e); return; }
         QHash<QString, QJsonObject> projects;
         for (const QJsonValue &v : d.array()) projects.insert(v.toObject().value(QLatin1String("id")).toString(), v.toObject());
-
         QVector<FileTask> tasks;
         QJsonObject entries;
         QString title;
-        const QString game = Util::path(QStringLiteral("instances/%1/minecraft").arg(j->instance));
         for (const QJsonObject &v : std::as_const(j->versions)) {
             const QString pid = v.value(QLatin1String("project_id")).toString();
             const QJsonObject p = projects.value(pid), f = mainFile(v);
@@ -323,44 +355,65 @@ void Modrinth::fetch(const JobPtr &j)
             tasks << t;
             entries.insert(rel, Content::indexEntry(v, p, t.sha1));
         }
-        const int extra = int(j->versions.size()) - 1;
         j->dl = std::make_unique<Downloader>(m_net);
         connect(j->dl.get(), &Downloader::failed, this, [this, j](const QString &m) { end(j, m); });
-        connect(j->dl.get(), &Downloader::finished, this, [this, j, entries, title, extra, game] {
-            if (!m_store->find(j->instance)) { end(j, {}); return; } // deleted meanwhile
-            const QString wrong = moveIn(game, j->staging, entries);
-            Content::addToIndex(j->instance, entries);
-            if (!wrong.isEmpty()) { end(j, tr("Couldn't write %1.").arg(wrong)); return; }
-            if (!j->replacing.isEmpty()) {
-                const int n = int(j->replacing.size()), more = int(j->versions.size()) - n;
-                QString text = n == 1 ? tr("%1 is up to date.").arg(entries.begin().value().toObject().value(QLatin1String("title")).toString()) : tr("%1 updated.").arg(n);
-                if (n == 1)
-                    for (const QJsonValue &e : entries)
-                        if (j->replacing.contains(e.toObject().value(QLatin1String("project")).toString())) text = tr("%1 is up to date.").arg(e.toObject().value(QLatin1String("title")).toString());
-                if (more > 0) text += tr(" New ones they need: %1.").arg(more);
-                end(j, {}, text);
-                return;
-            }
-            QString text = tr("%1 is installed.").arg(title);
-            if (extra == 1) text = tr("%1 is installed, with one other it needs.").arg(title);
-            else if (extra > 1) text = tr("%1 is installed, with %2 others it needs.").arg(title).arg(extra);
-            const QStringList ids = m_content->modIds(j->instance);
-            if (j->kind == QLatin1String("shader") && !ids.contains(QLatin1String("iris")) && !ids.contains(QLatin1String("oculus")))
-                text += tr(" Shaders also need the mod Iris to show up.");
-            end(j, {}, text);
-        });
+        connect(j->dl.get(), &Downloader::finished, this, [this, j, entries, title] { place(j, entries, title); });
         j->dl->start(tasks);
     });
+}
+
+void Modrinth::place(const JobPtr &j, QJsonObject entries, const QString &title)
+{
+    if (!m_store->find(j->instance)) { end(j, {}); return; } // deleted meanwhile
+    const QString game = Util::path(QStringLiteral("instances/%1/minecraft").arg(j->instance));
+    QSet<QString> asked = j->replacing;
+    asked.insert(j->project);
+    QString one;
+    for (const QJsonValue &e : std::as_const(entries))
+        if (j->replacing.contains(e.toObject().value(QLatin1String("project")).toString())) one = e.toObject().value(QLatin1String("title")).toString();
+    if (!j->following) // that one was kept before the version changed
+        History::take(j->instance, j->replacing.isEmpty() ? tr("Before adding %1").arg(title)
+                                 : j->replacing.size() == 1 ? tr("Before updating %1").arg(one) : tr("Before updating %1 at once").arg(j->replacing.size()));
+    const QString wrong = entries.isEmpty() ? QString() : moveIn(game, j->staging, entries, asked);
+    Content::addToIndex(j->instance, entries);
+    for (const QString &f : std::as_const(j->off)) {
+        const QString at = Util::safeJoin(game + QStringLiteral("/mods"), f);
+        if (QFileInfo::exists(at)) QFile::rename(at, at + QStringLiteral(".disabled"));
+    }
+    if (!wrong.isEmpty()) { end(j, tr("Couldn't write %1.").arg(wrong)); return; }
+    if (j->following) {
+        QString text = j->replacing.isEmpty() ? tr("The version is changed.") : j->replacing.size() == 1 ? tr("The version is changed, and one mod with it.") : tr("The version is changed, and %1 mods with it.").arg(j->replacing.size());
+        if (j->off.size() == 1) text += tr(" One without a version for it is switched off.");
+        else if (j->off.size() > 1) text += tr(" %1 without a version for it are switched off.").arg(j->off.size());
+        end(j, {}, text);
+        return;
+    }
+    if (!j->replacing.isEmpty()) {
+        const int n = int(j->replacing.size()), more = int(entries.size()) - n;
+        QString text = n == 1 ? tr("%1 is up to date.").arg(one) : tr("%1 updated.").arg(n);
+        if (more > 0) text += tr(" New ones they need: %1.").arg(more);
+        end(j, {}, text);
+        return;
+    }
+    const int extra = int(entries.size()) - 1;
+    QString text = tr("%1 is installed.").arg(title);
+    if (extra == 1) text = tr("%1 is installed, with one other it needs.").arg(title);
+    else if (extra > 1) text = tr("%1 is installed, with %2 others it needs.").arg(title).arg(extra);
+    const QStringList ids = m_content->modIds(j->instance);
+    if (j->kind == QLatin1String("shader") && !ids.contains(QLatin1String("iris")) && !ids.contains(QLatin1String("oculus")))
+        text += tr(" Shaders also need the mod Iris to show up.");
+    end(j, {}, text);
 }
 
 void Modrinth::end(const JobPtr &j, const QString &error, const QString &done)
 {
     if (!j->staging.isEmpty()) QDir(j->staging).removeRecursively();
-    if (!j->replacing.isEmpty()) { --m_updating; emit stateChanged(); }
+    if (j->project == QLatin1String("update")) { --m_updating; emit stateChanged(); }
     if (j->dl) j->dl.release()->deleteLater();
     m_jobs.remove(j->instance + u'/' + j->project);
     touch();
-    if (!error.isEmpty()) emit message((j->replacing.isEmpty() ? tr("Nothing was installed. %1") : tr("Nothing was updated. %1")).arg(error), true);
+    if (!error.isEmpty() && j->following) emit message(tr("The version is changed, but the mods aren't. %1").arg(error), true);
+    else if (!error.isEmpty()) emit message((j->replacing.isEmpty() ? tr("Nothing was installed. %1") : tr("Nothing was updated. %1")).arg(error), true);
     else if (!done.isEmpty()) emit message(done, false);
     if (m_content->instance() == j->instance) m_content->refresh();
 }

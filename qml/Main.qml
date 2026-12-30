@@ -14,6 +14,7 @@ ApplicationWindow {
 
     property string page: "library"
     property string openId // the instance being looked at
+    property bool comeBack: false // hidden for a game, as set in Settings
 
     function openInstance(id, tab) { page = "library"; openId = id; if (tab) instancePage.tab = tab }
 
@@ -31,10 +32,15 @@ ApplicationWindow {
     }
     Connections {
         target: Core
-        function onRunningChanged() { if (Core.running === 0 && !win.visible) Qt.quit() }
-        function onNeedWindow() { if (!win.visible) { win.show(); win.requestActivate() } }
+        function onRunningChanged() { if (Core.running > 0 || win.visible) return; if (win.comeBack) { win.comeBack = false; win.show() } else Qt.quit() }
+        function onGameShown() {
+            if (Core.whilePlaying === "keep" || !win.visible) return
+            win.comeBack = Core.whilePlaying === "hide"
+            win.hide()
+        }
+        function onNeedWindow() { if (!win.visible) { win.comeBack = false; win.show(); win.requestActivate() } }
         function onOpenInstance(id) { win.openInstance(id) }
-        function onShowWindow() { win.show(); win.raise(); win.requestActivate() }
+        function onShowWindow() { win.comeBack = false; win.show(); win.raise(); win.requestActivate() }
         function onMessage(text, error, instanceId) {
             snack.target = instanceId
             snack.show(text, error, instanceId ? qsTr("See why") : "")

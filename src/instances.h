@@ -16,6 +16,7 @@ struct Instance {
     QString picturePath() const;
     QString pack, packVersion; // Modrinth modpack it was made from
     int memoryMb = 0, width = 0, height = 0; // 0 = the default
+    QString window; // auto (Minecraft decides), windowed, fullscreen; empty: as in Settings
     QString javaPath, javaArgs, wrapper;
     // Not saved
     QString state = QStringLiteral("idle"); // idle, preparing, running

@@ -18,7 +18,7 @@ static const QString Unfinished = QStringLiteral("/.unfinished");
 QString Instance::picturePath() const { return picture.isEmpty() ? QString() : root() + u'/' + id + u'/' + picture; }
 
 static const char *const Roles[] = { "instanceId", "name", "version", "type", "colour", "iconIndex", "lastPlayed", "playSeconds",
-                                     "memoryMb", "width", "height", "javaPath", "javaArgs", "wrapper", "loader", "loaderVersion", "picture", "pack", "packVersion", "backupKeep", "state_", "progress", "status" };
+                                     "memoryMb", "window", "width", "height", "javaPath", "javaArgs", "wrapper", "loader", "loaderVersion", "picture", "pack", "packVersion", "backupKeep", "state_", "progress", "status" };
 
 InstanceStore::InstanceStore(QObject *parent) : QAbstractListModel(parent)
 {
@@ -46,6 +46,8 @@ InstanceStore::InstanceStore(QObject *parent) : QAbstractListModel(parent)
         i.memoryMb = o.value(QLatin1String("memoryMb")).toInt();
         i.width = o.value(QLatin1String("windowWidth")).toInt();
         i.height = o.value(QLatin1String("windowHeight")).toInt();
+        i.window = s("window");
+        if (i.window.isEmpty() && i.width > 0 && i.height > 0) i.window = QStringLiteral("windowed"); // from before there was a choice
         i.javaPath = s("javaPath");
         i.javaArgs = s("javaArgs");
         i.wrapper = s("wrapper");
@@ -74,7 +76,7 @@ QVariantMap InstanceStore::map(const Instance &i) const
 {
     return { { "instanceId", i.id }, { "name", i.name }, { "version", i.version }, { "type", i.type }, { "colour", i.colour },
              { "iconIndex", i.icon }, { "lastPlayed", i.lastPlayed }, { "playSeconds", i.playSeconds }, { "memoryMb", i.memoryMb },
-             { "width", i.width }, { "height", i.height }, { "javaPath", i.javaPath }, { "javaArgs", i.javaArgs },
+             { "window", i.window }, { "width", i.width }, { "height", i.height }, { "javaPath", i.javaPath }, { "javaArgs", i.javaArgs },
              { "wrapper", i.wrapper }, { "loader", i.loader }, { "loaderVersion", i.loaderVersion },
              { "picture", i.picturePath() }, { "pack", i.pack }, { "packVersion", i.packVersion }, { "backupKeep", i.backupKeep }, { "state_", i.state }, { "progress", i.progress }, { "status", i.status } };
 }
@@ -201,7 +203,7 @@ bool InstanceStore::save(const Instance &i)
     QJsonObject o = Util::readJson(file(i.id));
     const QJsonObject mine{ { "name", i.name }, { "version", i.version }, { "type", i.type }, { "colour", i.colour }, { "icon", i.icon },
                             { "created", i.created.toString(Qt::ISODate) }, { "lastPlayed", i.lastPlayed.toString(Qt::ISODate) },
-                            { "playSeconds", i.playSeconds }, { "memoryMb", i.memoryMb }, { "windowWidth", i.width },
+                            { "playSeconds", i.playSeconds }, { "memoryMb", i.memoryMb }, { "window", i.window }, { "windowWidth", i.width },
                             { "windowHeight", i.height }, { "javaPath", i.javaPath }, { "javaArgs", i.javaArgs }, { "wrapper", i.wrapper },
                             { "loader", i.loader }, { "loaderVersion", i.loaderVersion },
                             { "pack", i.pack }, { "packVersion", i.packVersion } };
@@ -243,6 +245,7 @@ void InstanceStore::update(const QString &id, const QVariantMap &v)
     }
     number("iconIndex", i.icon);
     number("memoryMb", i.memoryMb);
+    text("window", i.window);
     number("width", i.width);
     number("height", i.height);
     text("javaPath", i.javaPath);

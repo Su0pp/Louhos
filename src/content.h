@@ -64,6 +64,7 @@ public:
     static bool addToIndex(const QString &instance, const QJsonObject &entries);
     static QSet<QString> installedProjects(const QString &instance);
     static Item read(const QString &path, const QString &kind); // what the file says about itself
+    static Item known(const QString &path, const QString &kind); // the same, remembered until the file changes
     QStringList modIds(const QString &instance) const { return instance == m_instance ? m_modIds : QStringList(); }
 
 signals:

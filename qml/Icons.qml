@@ -38,6 +38,8 @@ QtObject {
     readonly property string forward:  g(0xF0054)
     readonly property string logText:  g(0xF09EE)
 
+    readonly property string undo:     g(0xF054C)
+
     readonly property string chevronDown: g(0xF0140)
 
     // What an instance can look like

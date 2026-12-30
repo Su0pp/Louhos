@@ -32,6 +32,8 @@ public:
     int count() const { return int(m_hits.size()); }
     QString query() const { return m_query; }
     void setQuery(const QString &q);
+    // After changing an instance's Minecraft version: its mods to those for the new one, and the others off.
+    void follow(const QString &instance, const QHash<QString, QString> &versions, const QStringList &off);
     bool busy() const { return m_reply; }
     QString error() const { return m_error; }
     bool more() const { return m_hits.size() < m_total; }
@@ -61,7 +63,8 @@ private:
     struct Want { QString project, version; };
     struct Job {
         QString instance, kind, project, game;
-        QStringList loaders;
+        QStringList loaders, off;
+        bool following = false;
         QVector<Want> queue;
         QSet<QString> have;
         QSet<QString> replacing; // projects being updated
@@ -75,6 +78,8 @@ private:
     void search(bool fresh);
     void get(const QString &path, const QList<QPair<QString, QString>> &query, const Reply &then);
     void updateTo(const QHash<QString, QString> &versions);
+    JobPtr updateJob(const QString &instance, const QString &kind, const QHash<QString, QString> &versions);
+    void place(const JobPtr &j, QJsonObject entries, const QString &title);
     void step(const JobPtr &j);
     void take(const JobPtr &j, const QJsonObject &version);
     void fetch(const JobPtr &j);

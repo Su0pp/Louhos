@@ -258,7 +258,7 @@ private slots:
         m_net.damaged["/piston-data.mojang.com/26.3/client.jar"] = 1; // fixed by trying again
         const QString id = m_core->instances()->create("Survival World", "26.3", "release", 0, "blue");
         QCOMPARE(id, QString("survival-world"));
-        m_core->instances()->update(id, { { "width", 1280 }, { "height", 720 }, { "memoryMb", 3072 }, { "javaArgs", "-Dx='a b'" } });
+        m_core->instances()->update(id, { { "window", "windowed" }, { "width", 1280 }, { "height", 720 }, { "memoryMb", 3072 }, { "javaArgs", "-Dx='a b'" } });
         QSignalSpy msg(m_core, &Core::message);
         playToEnd(id);
         QVERIFY2(msg.isEmpty(), msg.isEmpty() ? "" : qPrintable(msg.first().first().toString()));
@@ -700,6 +700,129 @@ private slots:
         QVERIFY(p->newer(id).isEmpty());
         QVERIFY(QDir(Util::path("instances/" + id)).entryList({ ".staging*" }, QDir::AllEntries | QDir::Hidden).isEmpty());
         QCOMPARE(tree(Util::path("instances/" + id + "/backups/W")).size(), 2); // before each try
+    }
+
+private:
+    static QByteArray jar(const QString &id, const QString &version = "1") { return zip({ { "fabric.mod.json", StandIn::json({ { "id", id }, { "name", id }, { "version", version } }) } }); }
+
+private slots:
+    // The same mod dropped in by hand and then from Modrinth
+    void sameModTwice()
+    {
+        for (const char *p : { "search", "version_files/update", "version_files" }) m_net.handlers.remove(QStringLiteral("/api.modrinth.com/v2/") + QLatin1String(p)); // they refer to what's gone
+        m_net.files["/api.modrinth.com/v2/version_files"] = "{}";
+        m_core->instances()->create("Twice", "26.3", "release", 0, "red", "fabric", "0.20.1");
+        const QString mods = m_core->instances()->find("twice")->gameDir() + "/mods/";
+        Util::writeFile(mods + "lib-mine.jar", jar("lib"));
+        Util::writeFile(mods + "map-mine.jar.disabled", jar("map", "0"));
+        auto version = [this](const QString &project, const QByteArray &data, const A &deps) {
+            const O f = m_net.add("cdn.modrinth.com/" + project + ".jar", data);
+            return QJsonDocument(A{ O{ { "id", project + "1" }, { "project_id", project }, { "version_type", "release" }, { "dependencies", deps },
+                { "files", A{ O{ { "url", f.value("url") }, { "filename", project + ".jar" }, { "primary", true }, { "size", f.value("size") }, { "hashes", O{ { "sha1", f.value("sha1") } } } } } } } }).toJson();
+        };
+        m_net.files["/api.modrinth.com/v2/project/TMAP/version"] = version("TMAP", jar("map"), { O{ { "project_id", "TLIB" }, { "dependency_type", "required" } } });
+        m_net.files["/api.modrinth.com/v2/project/TLIB/version"] = version("TLIB", jar("lib", "2"), {});
+        m_net.files["/api.modrinth.com/v2/projects"] = QJsonDocument(A{ O{ { "id", "TMAP" }, { "title", "Map" }, { "project_type", "mod" } }, O{ { "id", "TLIB" }, { "title", "Lib" }, { "project_type", "mod" } } }).toJson();
+        QSignalSpy msg(m_core, &Core::message);
+        m_core->content()->setInstance("twice");
+        m_core->content()->setKind("mod");
+        m_core->modrinth()->open("twice", "mod");
+        m_core->modrinth()->install("TMAP");
+        QTRY_COMPARE(msg.size(), 1);
+        QCOMPARE(msg.first().first().toString(), QString("Map is installed."));
+        // What was asked for replaces it, and stays off; what only comes along doesn't
+        QCOMPARE(tree(mods), QStringList({ "TMAP.jar.disabled", "lib-mine.jar" }));
+    }
+
+    void versionCheckAndUndo()
+    {
+        const QString id = "twice", mods = m_core->instances()->find(id)->gameDir() + "/mods/";
+        QDir(mods).removeRecursively();
+        QFile::remove(Content::indexFile(id));
+        const QByteArray mr = jar("modr"), mr2 = jar("modr", "2");
+        const QHash<QString, QByteArray> now{ { "modr-1.jar", mr }, { "minimap-3.jar", jar("minimap", "3") }, { "stuck.jar", jar("stuck") }, { "own.jar", jar("own") }, { "off.jar.disabled", jar("off") } };
+        for (auto it = now.begin(); it != now.end(); ++it) Util::writeFile(mods + it.key(), it.value());
+        auto entry = [](const char *p, const char *v, const QByteArray &d) { return O{ { "project", p }, { "version", v }, { "title", p }, { "sha1", StandIn::sha1(d) }, { "games", A{ "26.3" } }, { "channel", "release" } }; };
+        Content::addToIndex(id, { { "mods/modr-1.jar", entry("MODR", "M1", mr) }, { "mods/minimap-3.jar", entry("MINI", "I3", jar("minimap", "3")) }, { "mods/stuck.jar", entry("STUCK", "S1", jar("stuck")) } });
+        const O f = m_net.add("cdn.modrinth.com/modr-2.jar", mr2);
+        const O v2{ { "id", "M2" }, { "project_id", "MODR" }, { "version_number", "2" }, { "version_type", "beta" }, { "game_versions", A{ "1.5.2" } }, { "loaders", A{ "fabric" } },
+                    { "files", A{ O{ { "url", f.value("url") }, { "filename", "modr-2.jar" }, { "primary", true }, { "size", f.value("size") }, { "hashes", O{ { "sha1", f.value("sha1") } } } } } } };
+        m_net.files["/api.modrinth.com/v2/version/M2"] = StandIn::json(v2);
+        const O g = m_net.add("cdn.modrinth.com/minimap-old.jar", jar("minimap", "old"));
+        const O i2{ { "id", "I2" }, { "project_id", "MINI" }, { "version_number", "old" }, { "version_type", "release" }, { "game_versions", A{ "1.5.2" } }, { "loaders", A{ "fabric" } },
+                    { "files", A{ O{ { "url", g.value("url") }, { "filename", "minimap-old.jar" }, { "primary", true }, { "size", g.value("size") }, { "hashes", O{ { "sha1", g.value("sha1") } } } } } } };
+        m_net.files["/api.modrinth.com/v2/version/I2"] = StandIn::json(i2);
+        m_net.files["/api.modrinth.com/v2/projects"] = QJsonDocument(A{ O{ { "id", "MODR" }, { "title", "Modr" }, { "project_type", "mod" } }, O{ { "id", "MINI" }, { "title", "Minimap" }, { "project_type", "mod" } } }).toJson();
+        const auto oldHandler = m_net.handlers.value("/api.modrinth.com/v2/version_files/update");
+        m_net.handlers["/api.modrinth.com/v2/version_files/update"] = [&](const QByteArray &, const QByteArray &b) {
+            // A release for one, only a beta for the other, and both only for the other Minecraft version
+            const O o = QJsonDocument::fromJson(b).object();
+            const A hashes = o.value("hashes").toArray();
+            O out;
+            if (!o.value("game_versions").toArray().contains("1.5.2")) return StandIn::Answer{ 200, "{}" };
+            if (const QString h = StandIn::sha1(jar("minimap", "3")); hashes.contains(h)) out.insert(h, i2);
+            if (!o.contains("version_types") && hashes.contains(StandIn::sha1(mr))) out.insert(StandIn::sha1(mr), v2);
+            return StandIn::Answer{ 200, StandIn::json(out) };
+        };
+        ModCheck *c = m_core->modCheck();
+        c->look(id, "1.5.2", "fabric");
+        QTRY_VERIFY(!c->busy());
+        QVERIFY(c->error().isEmpty());
+        QCOMPARE(c->total(), 4);
+        QCOMPARE(c->ready(), 2);
+        QCOMPARE(c->missing(), QStringList{ "STUCK" });
+        QCOMPARE(c->unknown(), QStringList{ "own" });
+
+        QSignalSpy msg(m_core, &Core::message);
+        const QStringList was = tree(mods);
+        m_core->change(id, { { "version", "1.5.2" }, { "type", "release" }, { "loader", "fabric" }, { "loaderVersion", "0.20.1" } }, false, true);
+        QTRY_COMPARE(msg.size(), 1);
+        QVERIFY2(!msg.first().at(1).toBool(), qPrintable(msg.first().first().toString()));
+        QCOMPARE(tree(mods), QStringList({ "minimap-old.jar", "modr-2.jar", "off.jar.disabled", "own.jar", "stuck.jar.disabled" }));
+
+        History *h = m_core->history();
+        h->setInstance(id);
+        const QVariantMap e = h->entries().first().toMap();
+        QCOMPARE(e.value("why").toString(), QString("Before changing to Minecraft 1.5.2"));
+        QCOMPARE(e.value("version").toString() + e.value("mods").toString(), QString("26.34"));
+        h->restore(e.value("id").toString());
+        QCOMPARE(tree(mods), was);
+        for (auto it = now.begin(); it != now.end(); ++it) { QFile x(mods + it.key()); QVERIFY(x.open(QIODevice::ReadOnly)); QCOMPARE(x.readAll(), it.value()); }
+        QCOMPARE(m_core->instances()->find(id)->version, QString("26.3"));
+        QCOMPARE(Content::readIndex(id).value("mods/modr-1.jar").toObject().value("version").toString(), QString("M1"));
+        // And that can be undone too
+        h->restore(h->entries().first().toMap().value("id").toString());
+        QVERIFY(QFileInfo::exists(mods + "modr-2.jar") && !QFileInfo::exists(mods + "modr-1.jar"));
+        h->restore("../../survival-world");
+        QVERIFY(QFileInfo::exists(mods + "modr-2.jar"));
+        for (int i = 0; i < 20; ++i) { History::take(id, "x"); QTest::qWait(2); }
+        QCOMPARE(h->entries().size(), History::Keep);
+        // The oldest one, which making room would throw out
+        h->restore(h->entries().last().toMap().value("id").toString());
+        QVERIFY(QFileInfo::exists(mods + "modr-2.jar"));
+        if (oldHandler) m_net.handlers["/api.modrinth.com/v2/version_files/update"] = oldHandler;
+        else m_net.handlers.remove("/api.modrinth.com/v2/version_files/update");
+    }
+
+    void windowModes()
+    {
+        const QString id = "survival-world", options = m_core->instances()->find(id)->gameDir() + "/options.txt";
+        auto text = [&] { QFile f(options); return f.open(QIODevice::ReadOnly) ? f.readAll() : QByteArray(); };
+        QFile::remove(options);
+        auto set = [&](const char *mode, int w = 0, int h = 0) { m_core->instances()->update(id, { { "window", mode }, { "width", w }, { "height", h } }); playToEnd(id); };
+        set("windowed", 1600, 900);
+        QVERIFY(lines(id).contains("arg:1600") && text().isEmpty());
+        set("fullscreen", 1600, 900);
+        QVERIFY(!lines(id).contains("arg:1600"));
+        QCOMPARE(text(), QByteArray("fullscreen:true\n"));
+        Util::writeFile(options, "version:1\nfullscreen:true\nfov:0.0\n");
+        set("auto");
+        QCOMPARE(text(), QByteArray("version:1\nfullscreen:true\nfov:0.0\n")); // Minecraft's own business
+        m_core->setDefaultWindow({ { "mode", "windowed" }, { "width", 1280 }, { "height", 720 } });
+        set("");
+        QVERIFY(lines(id).contains("arg:1280"));
+        QCOMPARE(text(), QByteArray("version:1\nfullscreen:false\nfov:0.0\n"));
+        m_core->setDefaultWindow({ { "mode", "auto" } });
     }
 
     void pictures()
