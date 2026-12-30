@@ -1,0 +1,222 @@
+#include "instances.h"
+#include "util.h"
+
+#include <QDesktopServices>
+#include <QDir>
+#include <QFile>
+#include <QFileInfo>
+#include <QUrl>
+
+static QString root() { return Util::path(QStringLiteral("instances")); }
+static QString file(const QString &id) { return root() + QLatin1Char('/') + id + QStringLiteral("/instance.json"); }
+QString Instance::gameDir() const { return root() + QLatin1Char('/') + id + QStringLiteral("/minecraft"); }
+
+static const char *const Roles[] = { "instanceId", "name", "version", "type", "colour", "iconIndex", "lastPlayed", "playSeconds",
+                                     "memoryMb", "width", "height", "javaPath", "javaArgs", "wrapper", "state_", "progress", "status" };
+
+InstanceStore::InstanceStore(QObject *parent) : QAbstractListModel(parent)
+{
+    for (const QString &id : QDir(root()).entryList(QDir::Dirs | QDir::NoDotAndDotDot)) {
+        bool ok = false;
+        const QJsonObject o = Util::readJson(file(id), &ok);
+        if (!ok) continue;
+        auto s = [&o](const char *k) { return o.value(QLatin1String(k)).toString(); };
+        Instance i;
+        i.id = id;
+        i.name = s("name").isEmpty() ? id : s("name");
+        i.version = s("version");
+        i.type = s("type");
+        if (!s("colour").isEmpty()) i.colour = s("colour");
+        i.icon = o.value(QLatin1String("icon")).toInt();
+        i.created = QDateTime::fromString(s("created"), Qt::ISODate);
+        i.lastPlayed = QDateTime::fromString(s("lastPlayed"), Qt::ISODate);
+        i.playSeconds = o.value(QLatin1String("playSeconds")).toInteger();
+        i.memoryMb = o.value(QLatin1String("memoryMb")).toInt();
+        i.width = o.value(QLatin1String("windowWidth")).toInt();
+        i.height = o.value(QLatin1String("windowHeight")).toInt();
+        i.javaPath = s("javaPath");
+        i.javaArgs = s("javaArgs");
+        i.wrapper = s("wrapper");
+        m_list << i;
+    }
+    // Last played first; never played by when they were made.
+    std::sort(m_list.begin(), m_list.end(), [](const Instance &a, const Instance &b) {
+        return qMax(a.lastPlayed, a.created) > qMax(b.lastPlayed, b.created);
+    });
+}
+
+QHash<int, QByteArray> InstanceStore::roleNames() const
+{
+    QHash<int, QByteArray> h;
+    for (int i = 0; i < int(std::size(Roles)); ++i) h.insert(Qt::UserRole + i, Roles[i]);
+    return h;
+}
+
+QVariantMap InstanceStore::map(const Instance &i) const
+{
+    return { { "instanceId", i.id }, { "name", i.name }, { "version", i.version }, { "type", i.type }, { "colour", i.colour },
+             { "iconIndex", i.icon }, { "lastPlayed", i.lastPlayed }, { "playSeconds", i.playSeconds }, { "memoryMb", i.memoryMb },
+             { "width", i.width }, { "height", i.height }, { "javaPath", i.javaPath }, { "javaArgs", i.javaArgs },
+             { "wrapper", i.wrapper }, { "state_", i.state }, { "progress", i.progress }, { "status", i.status } };
+}
+
+QVariant InstanceStore::data(const QModelIndex &i, int role) const
+{
+    if (!i.isValid() || i.row() >= m_list.size() || role < Qt::UserRole || role >= Qt::UserRole + int(std::size(Roles))) return {};
+    return map(m_list.at(i.row())).value(QLatin1String(Roles[role - Qt::UserRole]));
+}
+
+int InstanceStore::index(const QString &id) const
+{
+    for (int i = 0; i < m_list.size(); ++i)
+        if (m_list.at(i).id == id) return i;
+    return -1;
+}
+
+const Instance *InstanceStore::find(const QString &id) const
+{
+    const int i = index(id);
+    return i < 0 ? nullptr : &m_list.at(i);
+}
+
+QVariantMap InstanceStore::get(const QString &id) const
+{
+    const Instance *i = find(id);
+    return i ? map(*i) : QVariantMap();
+}
+
+QString InstanceStore::slug(const QString &name)
+{
+    QString out;
+    for (QChar c : name.normalized(QString::NormalizationForm_KD).toLower()) {
+        if ((c >= u'a' && c <= u'z') || (c >= u'0' && c <= u'9') || c == u'.') out += c;
+        else if (!c.isMark() && !out.endsWith(u'-')) out += u'-';
+    }
+    while (out.startsWith(u'-') || out.startsWith(u'.')) out.remove(0, 1);
+    while (out.endsWith(u'-') || out.endsWith(u'.')) out.chop(1);
+    return out.isEmpty() ? QStringLiteral("instance") : out.left(60);
+}
+
+QString InstanceStore::create(const QString &name, const QString &version, const QString &type, int icon, const QString &colour)
+{
+    Instance i;
+    const QString base = slug(name);
+    i.id = base;
+    for (int n = 2; QFileInfo::exists(root() + QLatin1Char('/') + i.id); ++n) i.id = base + QLatin1Char('-') + QString::number(n);
+    i.name = name.trimmed();
+    i.version = version;
+    i.type = type;
+    i.icon = icon;
+    i.colour = colour;
+    i.created = QDateTime::currentDateTimeUtc();
+    if (!save(i)) return {};
+    QDir().mkpath(i.gameDir());
+    beginInsertRows({}, 0, 0);
+    m_list.prepend(i);
+    endInsertRows();
+    emit countChanged();
+    return i.id;
+}
+
+bool InstanceStore::save(const Instance &i)
+{
+    QString error;
+    // Keep anything a newer Louhos wrote.
+    QJsonObject o = Util::readJson(file(i.id));
+    const QJsonObject mine{ { "name", i.name }, { "version", i.version }, { "type", i.type }, { "colour", i.colour }, { "icon", i.icon },
+                            { "created", i.created.toString(Qt::ISODate) }, { "lastPlayed", i.lastPlayed.toString(Qt::ISODate) },
+                            { "playSeconds", i.playSeconds }, { "memoryMb", i.memoryMb }, { "windowWidth", i.width },
+                            { "windowHeight", i.height }, { "javaPath", i.javaPath }, { "javaArgs", i.javaArgs }, { "wrapper", i.wrapper } };
+    for (auto it = mine.begin(); it != mine.end(); ++it) o.insert(it.key(), it.value());
+    if (Util::writeJson(file(i.id), o, &error)) return true;
+    emit failed(error);
+    return false;
+}
+
+void InstanceStore::touch(int row)
+{
+    emit dataChanged(QAbstractListModel::index(row), QAbstractListModel::index(row));
+    emit instanceChanged(m_list.at(row).id);
+}
+
+void InstanceStore::update(const QString &id, const QVariantMap &v)
+{
+    const int n = index(id);
+    if (n < 0) return;
+    Instance &i = m_list[n];
+    auto text = [&v](const char *k, QString &to) { if (v.contains(QLatin1String(k))) to = v.value(QLatin1String(k)).toString().trimmed(); };
+    auto number = [&v](const char *k, int &to) { if (v.contains(QLatin1String(k))) to = v.value(QLatin1String(k)).toInt(); };
+    QString name = i.name;
+    text("name", name);
+    if (!name.isEmpty()) i.name = name;
+    text("version", i.version);
+    text("type", i.type);
+    text("colour", i.colour);
+    number("iconIndex", i.icon);
+    number("memoryMb", i.memoryMb);
+    number("width", i.width);
+    number("height", i.height);
+    text("javaPath", i.javaPath);
+    text("javaArgs", i.javaArgs);
+    text("wrapper", i.wrapper);
+    save(i);
+    touch(n);
+}
+
+bool InstanceStore::trash(const QString &id)
+{
+    const int n = index(id);
+    if (n < 0 || m_list.at(n).state != QLatin1String("idle")) return false;
+    if (!QFile::moveToTrash(root() + QLatin1Char('/') + id)) {
+        emit failed(tr("Couldn't move %1 to the Trash. Nothing was removed.").arg(m_list.at(n).name));
+        return false;
+    }
+    beginRemoveRows({}, n, n);
+    m_list.removeAt(n);
+    endRemoveRows();
+    emit countChanged();
+    return true;
+}
+
+void InstanceStore::openFolder(const QString &id)
+{
+    if (const Instance *i = find(id)) {
+        QDir().mkpath(i->gameDir());
+        QDesktopServices::openUrl(QUrl::fromLocalFile(i->gameDir()));
+    }
+}
+
+void InstanceStore::setState(const QString &id, const QString &state, double progress, const QString &status)
+{
+    const int n = index(id);
+    if (n < 0) return;
+    Instance &i = m_list[n];
+    if (i.state == state && i.status == status && qAbs(i.progress - progress) < 0.002) return;
+    i.state = state;
+    i.progress = progress;
+    i.status = status;
+    touch(n);
+}
+
+void InstanceStore::started(const QString &id)
+{
+    const int n = index(id);
+    if (n < 0) return;
+    m_list[n].lastPlayed = QDateTime::currentDateTimeUtc();
+    save(m_list.at(n));
+    touch(n);
+    if (n > 0) {
+        beginMoveRows({}, n, n, {}, 0);
+        m_list.move(n, 0);
+        endMoveRows();
+    }
+}
+
+void InstanceStore::addPlaytime(const QString &id, qint64 seconds)
+{
+    const int n = index(id);
+    if (n < 0) return;
+    m_list[n].playSeconds += seconds;
+    save(m_list.at(n));
+    touch(n);
+}

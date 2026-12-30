@@ -1,0 +1,197 @@
+import QtQuick
+import QtQuick.Controls
+import Louhos
+
+ApplicationWindow {
+    id: win
+    width: 1120
+    height: 740
+    minimumWidth: 720
+    minimumHeight: 560
+    visible: true
+    title: "Louhos"
+    color: Theme.bgDark
+
+    property string page: "library"
+    property string openId // the instance being looked at
+
+    function openInstance(id, tab) { page = "library"; openId = id; if (tab) instancePage.tab = tab }
+
+    // A running game keeps Louhos alive in the background so its playtime and log aren't lost.
+    onClosing: close => {
+        if (Core.running > 0) { close.accepted = false; win.hide() }
+        else Qt.quit()
+    }
+    Connections {
+        target: Core
+        function onRunningChanged() { if (Core.running === 0 && !win.visible) Qt.quit() }
+        function onShowWindow() { win.show(); win.raise(); win.requestActivate() }
+        function onMessage(text, error, instanceId) {
+            snack.target = instanceId
+            snack.show(text, error, instanceId ? qsTr("View log") : "")
+        }
+    }
+    Connections {
+        target: Core.accounts
+        function onSignedIn(name) { snack.show(qsTr("Signed in as %1").arg(name), false) }
+    }
+    Shortcut { sequence: "Ctrl+N"; onActivated: { win.page = "library"; newDialog.start() } }
+    Shortcut { sequence: "Ctrl+,"; onActivated: win.page = "settings" }
+    Shortcut { sequence: "Escape"; enabled: win.openId !== "" && win.page === "library"; onActivated: win.openId = "" }
+    Shortcut { sequence: "Ctrl+Q"; onActivated: win.close() }
+
+    component RailItem: Item {
+        id: item
+        property string icon
+        property string text
+        property string to
+        readonly property bool on: win.page === to
+        width: rail.width
+        height: 64
+        activeFocusOnTab: true
+        Keys.onReturnPressed: go()
+        Keys.onSpacePressed: go()
+        Accessible.role: Accessible.PageTab
+        Accessible.name: text
+        function go() { if (on && to === "library") win.openId = ""; win.page = to }
+        Rectangle {
+            id: pill
+            anchors.horizontalCenter: parent.horizontalCenter
+            y: 4
+            width: item.on ? 60 : railArea.containsMouse ? 52 : 40
+            height: 34
+            radius: 17
+            color: item.on ? Theme.primaryContainer : railArea.containsMouse ? Theme.alpha(Theme.textColor, Theme.hoverOpacity) : "transparent"
+            border.width: item.activeFocus ? 2 : 0
+            border.color: Theme.primary
+            Behavior on width { NumberAnimation { duration: Theme.durFastSpatial; easing.type: Easing.BezierSpline; easing.bezierCurve: Theme.curveFastSpatial } }
+            Behavior on color { ColorAnimation { duration: Theme.durEffects } }
+            Text {
+                anchors.centerIn: parent
+                text: item.icon
+                font.family: Theme.iconFont
+                font.pixelSize: 21
+                color: item.on ? Theme.primaryContainerText : Theme.textVariant
+            }
+        }
+        Label {
+            anchors.horizontalCenter: parent.horizontalCenter
+            y: 42
+            text: item.text
+            font.pixelSize: Theme.textSm
+            font.weight: item.on ? Font.Medium : Font.Normal
+            color: item.on ? Theme.textColor : Theme.textVariant
+        }
+        MouseArea { id: railArea; anchors.fill: parent; hoverEnabled: true; cursorShape: Qt.PointingHandCursor; onClicked: item.go() }
+    }
+
+    Column {
+        id: rail
+        width: 92
+        y: 16
+        spacing: 8
+        // M3 floating action button
+        Rectangle {
+            anchors.horizontalCenter: parent.horizontalCenter
+            width: 56; height: 56
+            radius: fab.pressed ? 28 : Theme.radiusLg
+            color: Theme.secondaryContainer
+            activeFocusOnTab: true
+            border.width: activeFocus ? 2 : 0
+            border.color: Theme.primary
+            Keys.onReturnPressed: newDialog.start()
+            Keys.onSpacePressed: newDialog.start()
+            Accessible.role: Accessible.Button
+            Accessible.name: qsTr("New instance")
+            Behavior on radius { NumberAnimation { duration: Theme.durFastSpatial; easing.type: Easing.BezierSpline; easing.bezierCurve: Theme.curveFastSpatial } }
+            Text { anchors.centerIn: parent; text: Icons.plus; font.family: Theme.iconFont; font.pixelSize: 26; color: Theme.secondaryContainerText }
+            MouseArea { id: fab; anchors.fill: parent; hoverEnabled: true; cursorShape: Qt.PointingHandCursor; onClicked: { win.page = "library"; newDialog.start() } }
+            TipM3 { visible: fab.containsMouse; text: qsTr("New instance (Ctrl+N)"); x: parent.width + 8; y: 14 }
+        }
+        Item { width: 1; height: 8 }
+        RailItem { icon: Icons.cube; text: qsTr("Library"); to: "library" }
+        RailItem { icon: Icons.account; text: qsTr("Accounts"); to: "accounts" }
+        RailItem { icon: Icons.settings; text: qsTr("Settings"); to: "settings" }
+    }
+
+    Rectangle {
+        id: sheet
+        anchors { left: rail.right; right: parent.right; top: parent.top; bottom: parent.bottom; margins: 10; leftMargin: 0 }
+        radius: Theme.radiusXl
+        color: Theme.bg
+        clip: true
+
+        component PageFade: Behavior { NumberAnimation { duration: Theme.durEffects } }
+        LibraryPage {
+            anchors.fill: parent
+            opacity: win.page === "library" && !win.openId ? 1 : 0
+            visible: opacity > 0
+            PageFade on opacity {}
+            onOpened: id => win.openInstance(id, "log")
+            onNewWanted: newDialog.start()
+            onSignInWanted: win.page = "accounts"
+        }
+        InstancePage {
+            id: instancePage
+            anchors.fill: parent
+            instanceId: win.openId
+            opacity: win.page === "library" && win.openId ? 1 : 0
+            visible: opacity > 0
+            PageFade on opacity {}
+            onBack: win.openId = ""
+            onDeleteWanted: id => { confirm.instanceId = id; confirm.name = Core.instances.get(id).name; confirm.open() }
+        }
+        AccountsPage {
+            anchors.fill: parent
+            opacity: win.page === "accounts" ? 1 : 0
+            visible: opacity > 0
+            PageFade on opacity {}
+        }
+        SettingsPage {
+            anchors.fill: parent
+            opacity: win.page === "settings" ? 1 : 0
+            visible: opacity > 0
+            PageFade on opacity {}
+        }
+        Snackbar {
+            id: snack
+            property string target
+            anchors.horizontalCenter: parent.horizontalCenter
+            anchors.bottom: parent.bottom
+            anchors.bottomMargin: 20
+            z: 10
+            onTriggered: win.openInstance(target, "log")
+        }
+    }
+
+    NewInstanceDialog { id: newDialog; onCreated: id => win.openInstance(id, "log") }
+
+    Dialog_ {
+        id: confirm
+        property string instanceId
+        property string name
+        title: qsTr("Move to Trash?")
+        contentItem: Column {
+            spacing: 24
+            Label {
+                width: 400
+                wrapMode: Text.Wrap
+                lineHeight: 1.2
+                color: Theme.textVariant
+                text: qsTr("%1 goes to the Trash with its worlds, screenshots and settings. You can restore the folder from there.").arg(confirm.name)
+            }
+            Row {
+                anchors.right: parent.right
+                spacing: 8
+                M3Button { style: "text"; text: qsTr("Cancel"); onClicked: confirm.close() }
+                M3Button {
+                    style: "danger"; text: qsTr("Move to Trash")
+                    onClicked: {
+                        confirm.close()
+                        if (Core.instances.trash(confirm.instanceId)) { win.openId = ""; snack.show(qsTr("%1 is in the Trash").arg(confirm.name), false) }
+                    }
+                }
+            }
+        }
+    }
+}

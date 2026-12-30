@@ -1,0 +1,211 @@
+#include "core.h"
+
+#include <QClipboard>
+#include <QDesktopServices>
+#include <QDir>
+#include <QGuiApplication>
+#include <QQmlEngine>
+#include <QTimer>
+#include <csignal>
+#include <unistd.h>
+
+// Louhos' own app registration with Microsoft. Not a secret: desktop apps don't have one.
+static const char ClientId[] = "70fbfa01-6e08-4e09-bda1-87feab3d8a0e";
+
+Core *Core::self = nullptr;
+
+Core::Core(QObject *parent)
+    : QObject(parent), m_versions(&m_net),
+      m_accounts(&m_net, qEnvironmentVariable("LOUHOS_CLIENT_ID", QString::fromLatin1(ClientId)))
+{
+    self = this;
+    connect(&m_instances, &InstanceStore::failed, this, [this](const QString &m) { emit message(m, true, {}); });
+    m_versions.refresh();
+}
+
+Core::~Core()
+{
+    for (const Run &r : std::as_const(m_runs))
+        if (r.process) r.process->disconnect(this);
+}
+
+Core *Core::create(QQmlEngine *, QJSEngine *)
+{
+    QQmlEngine::setObjectOwnership(self, QQmlEngine::CppOwnership);
+    return self;
+}
+
+int Core::running() const
+{
+    int n = 0;
+    for (const Run &r : m_runs) n += r.process ? 1 : 0;
+    return n;
+}
+
+int Core::systemMemoryMb() const { return int(qint64(sysconf(_SC_PHYS_PAGES)) * sysconf(_SC_PAGE_SIZE) / (1024 * 1024)); }
+
+int Core::defaultMemoryMb() const
+{
+    const int fallback = systemMemoryMb() >= 15000 ? 4096 : 2048;
+    return qBound(512, m_settings.value(QStringLiteral("java/memoryMb"), fallback).toInt(), qMax(512, systemMemoryMb()));
+}
+
+void Core::setDefaultMemoryMb(int mb)
+{
+    if (mb == defaultMemoryMb()) return;
+    m_settings.setValue(QStringLiteral("java/memoryMb"), mb);
+    emit settingsChanged();
+}
+
+GameLog *Core::log(const QString &id)
+{
+    GameLog *&l = m_logs[id];
+    if (!l) {
+        l = new GameLog(this);
+        QQmlEngine::setObjectOwnership(l, QQmlEngine::CppOwnership);
+    }
+    return l;
+}
+
+void Core::copyText(const QString &t) const { QGuiApplication::clipboard()->setText(t); }
+void Core::openDataFolder() const { QDir().mkpath(dataDir()); QDesktopServices::openUrl(QUrl::fromLocalFile(dataDir())); }
+
+void Core::play(const QString &id) { prepare(id, false); }
+void Core::repair(const QString &id) { prepare(id, true); }
+
+void Core::prepare(const QString &id, bool verify)
+{
+    const Instance *i = m_instances.find(id);
+    if (!i || m_runs.contains(id)) return;
+    Run run;
+    run.installer = new Installer(&m_net, this);
+    m_runs.insert(id, run);
+    m_instances.setState(id, QStringLiteral("preparing"), -1, tr("Getting ready"));
+    connect(run.installer, &Installer::progress, this, [this, id](double f, const QString &t) {
+        m_instances.setState(id, QStringLiteral("preparing"), f, t);
+    });
+    connect(run.installer, &Installer::failed, this, [this, id](const QString &m) { drop(id, m); });
+    connect(run.installer, &Installer::finished, this, [this, id, verify](const Installed &in) {
+        if (!verify) { launch(id, in); return; }
+        drop(id);
+        if (const Instance *i = m_instances.find(id)) emit message(tr("Every file of %1 is in order.").arg(i->version), false, {});
+    });
+    const VersionList::Entry e = m_versions.find(i->version);
+    run.installer->start({ i->version, e.url, e.sha1, i->javaPath, i->gameDir(), verify });
+}
+
+void Core::drop(const QString &id, const QString &error)
+{
+    const Run r = m_runs.take(id);
+    if (r.installer) { r.installer->cancel(); r.installer->disconnect(this); r.installer->deleteLater(); }
+    m_instances.setState(id, QStringLiteral("idle"));
+    if (!error.isEmpty()) emit message(error, true, {});
+}
+
+void Core::launch(const QString &id, const Installed &in)
+{
+    m_instances.setState(id, QStringLiteral("preparing"), -1, tr("Checking your sign-in"));
+    QObject *stillWanted = m_runs.value(id).installer; // gone if it's cancelled meanwhile
+    m_accounts.session(stillWanted, [this, id, in](const Accounts::Session &s, const QString &error) {
+        if (!m_runs.contains(id)) return;
+        if (!error.isEmpty()) drop(id, error);
+        else spawn(id, in, s);
+    });
+}
+
+void Core::spawn(const QString &id, const Installed &in, const Accounts::Session &s)
+{
+    const Instance *i = m_instances.find(id);
+    if (!i) { drop(id); return; }
+    bool argsOk = true, wrapOk = true;
+    McVersion::Launch l;
+    l.javaArgs = McVersion::splitCommand(i->javaArgs, &argsOk);
+    QStringList cmd = McVersion::splitCommand(i->wrapper, &wrapOk);
+    if (!argsOk || !wrapOk) { drop(id, tr("A quote is missing its other half in this instance's Java arguments or wrapper command.")); return; }
+
+    l.gameDir = i->gameDir();
+    l.assetsRoot = Util::path(QStringLiteral("assets"));
+    l.legacyAssets = in.legacyAssets;
+    l.nativesDir = in.nativesDir;
+    l.librariesDir = Util::path(QStringLiteral("libraries"));
+    l.classpath = in.classpath;
+    l.logArg = in.logArg;
+    l.memoryMb = i->memoryMb > 0 ? i->memoryMb : defaultMemoryMb();
+    l.width = i->width;
+    l.height = i->height;
+    l.demo = s.uuid.isEmpty(); // nobody signed in: Minecraft's own demo mode
+    l.playerName = l.demo ? QStringLiteral("Player") : s.name;
+    l.uuid = l.demo ? QStringLiteral("00000000000000000000000000000000") : s.uuid;
+    l.accessToken = l.demo ? QStringLiteral("0") : s.token;
+    l.clientId = s.clientId;
+    l.xuid = s.xuid;
+    cmd << in.java;
+    cmd += McVersion::arguments(in.version, l);
+
+    GameLog *log = this->log(id);
+    log->clear();
+    log->setSecret(s.token);
+    log->note(tr("Louhos %1, Minecraft %2, %3 MB of memory").arg(QStringLiteral(LOUHOS_VERSION), i->version).arg(l.memoryMb));
+    if (l.demo) log->note(tr("Not signed in, so this is Minecraft's demo."), QStringLiteral("warn"));
+    if (s.offline) log->note(tr("Couldn't reach the sign-in servers, so this is single player only."), QStringLiteral("warn"));
+
+    QDir().mkpath(l.gameDir);
+    auto *p = new QProcess(this);
+    p->setWorkingDirectory(l.gameDir);
+    p->setProcessChannelMode(QProcess::MergedChannels);
+    p->setProgram(cmd.takeFirst());
+    p->setArguments(cmd);
+    // Its own group, so Stop also reaches a game started through a wrapper.
+    p->setChildProcessModifier([] { ::setpgid(0, 0); });
+    connect(p, &QProcess::readyRead, this, [p, log] { log->feed(p->readAll()); });
+    connect(p, &QProcess::errorOccurred, this, [this, id, p](QProcess::ProcessError e) {
+        if (e != QProcess::FailedToStart) return;
+        const QString why = p->errorString();
+        p->deleteLater();
+        m_runs[id].process = nullptr;
+        drop(id, tr("Minecraft couldn't be started: %1").arg(why));
+        emit runningChanged();
+    });
+    connect(p, &QProcess::finished, this, [this, id](int code, QProcess::ExitStatus st) { ended(id, code, st == QProcess::CrashExit); });
+
+    Run &run = m_runs[id];
+    run.installer->deleteLater();
+    run.installer = nullptr;
+    run.process = p;
+    run.clock.start();
+    m_instances.setState(id, QStringLiteral("running"));
+    m_instances.started(id);
+    p->start(QIODevice::ReadOnly);
+    emit runningChanged();
+}
+
+void Core::ended(const QString &id, int code, bool crashed)
+{
+    const Run r = m_runs.take(id);
+    if (!r.process) return;
+    GameLog *l = log(id);
+    l->feed(r.process->readAll());
+    l->finish();
+    r.process->deleteLater();
+    m_instances.addPlaytime(id, r.clock.elapsed() / 1000);
+    m_instances.setState(id, QStringLiteral("idle"));
+    const Instance *i = m_instances.find(id);
+    if ((code != 0 || crashed) && !r.stopping && i) {
+        l->note(crashed ? tr("Minecraft was cut off (signal %1).").arg(code) : tr("Minecraft stopped with code %1.").arg(code), QStringLiteral("error"));
+        emit message(tr("%1 stopped with an error.").arg(i->name), true, id);
+    } else {
+        l->note(tr("Minecraft closed."));
+    }
+    emit runningChanged();
+}
+
+void Core::stop(const QString &id)
+{
+    if (!m_runs.contains(id)) return;
+    Run &r = m_runs[id];
+    if (!r.process) { drop(id); return; }
+    const qint64 pid = r.process->processId();
+    if (pid > 0) ::kill(pid_t(-pid), r.stopping ? SIGKILL : SIGTERM);
+    r.stopping = true;
+    m_instances.setState(id, QStringLiteral("running"), -1, tr("Closing"));
+}

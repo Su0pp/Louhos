@@ -1,0 +1,11 @@
+find_package(Qt6 6.4 REQUIRED COMPONENTS Test)
+set(SRC ${CMAKE_SOURCE_DIR}/src)
+qt_add_executable(tst_louhos tst_louhos.cpp standin.h
+    ${SRC}/util.cpp ${SRC}/mcversion.cpp ${SRC}/downloader.h ${SRC}/downloader.cpp ${SRC}/installer.h ${SRC}/installer.cpp
+    ${SRC}/versions.h ${SRC}/versions.cpp ${SRC}/keyring.cpp ${SRC}/accounts.h ${SRC}/accounts.cpp
+    ${SRC}/instances.h ${SRC}/instances.cpp ${SRC}/gamelog.h ${SRC}/gamelog.cpp ${SRC}/core.h ${SRC}/core.cpp)
+target_include_directories(tst_louhos PRIVATE ${SRC})
+target_compile_definitions(tst_louhos PRIVATE LOUHOS_VERSION="test")
+target_link_libraries(tst_louhos PRIVATE Qt6::Core Qt6::Gui Qt6::Network Qt6::Qml Qt6::Test PkgConfig::LIBARCHIVE)
+add_test(NAME louhos COMMAND tst_louhos)
+set_tests_properties(louhos PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen")

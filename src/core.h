@@ -1,0 +1,78 @@
+#pragma once
+#include "accounts.h"
+#include "gamelog.h"
+#include "installer.h"
+#include "instances.h"
+#include "versions.h"
+#include <QElapsedTimer>
+#include <QProcess>
+#include <QSettings>
+#include <qqmlregistration.h>
+
+class QJSEngine;
+class QQmlEngine;
+
+// Everything the interface talks to.
+class Core : public QObject
+{
+    Q_OBJECT
+    QML_ELEMENT
+    QML_SINGLETON
+    Q_PROPERTY(InstanceStore *instances READ instances CONSTANT)
+    Q_PROPERTY(VersionList *versions READ versions CONSTANT)
+    Q_PROPERTY(Accounts *accounts READ accounts CONSTANT)
+    Q_PROPERTY(int running READ running NOTIFY runningChanged) // games open right now
+    Q_PROPERTY(int systemMemoryMb READ systemMemoryMb CONSTANT)
+    Q_PROPERTY(int defaultMemoryMb READ defaultMemoryMb WRITE setDefaultMemoryMb NOTIFY settingsChanged)
+    Q_PROPERTY(QString dataDir READ dataDir CONSTANT)
+    Q_PROPERTY(QString appVersion READ appVersion CONSTANT)
+public:
+    explicit Core(QObject *parent = nullptr);
+    ~Core() override;
+    static Core *create(QQmlEngine *, QJSEngine *);
+    static Core *self;
+
+    InstanceStore *instances() { return &m_instances; }
+    VersionList *versions() { return &m_versions; }
+    Accounts *accounts() { return &m_accounts; }
+    int running() const;
+    int systemMemoryMb() const;
+    int defaultMemoryMb() const;
+    void setDefaultMemoryMb(int mb);
+    QString dataDir() const { return Util::dataDir(); }
+    QString appVersion() const { return QStringLiteral(LOUHOS_VERSION); }
+
+    Q_INVOKABLE void play(const QString &id);
+    Q_INVOKABLE void repair(const QString &id);
+    Q_INVOKABLE void stop(const QString &id); // cancels the preparing, or closes the game; again: forces it
+    Q_INVOKABLE GameLog *log(const QString &id);
+    Q_INVOKABLE void copyText(const QString &text) const;
+    Q_INVOKABLE void openDataFolder() const;
+
+signals:
+    void runningChanged();
+    void settingsChanged();
+    void message(const QString &text, bool error, const QString &instanceId);
+    void showWindow();
+
+private:
+    struct Run {
+        Installer *installer = nullptr;
+        QProcess *process = nullptr;
+        QElapsedTimer clock;
+        bool stopping = false;
+    };
+    void prepare(const QString &id, bool verify);
+    void launch(const QString &id, const Installed &in);
+    void spawn(const QString &id, const Installed &in, const Accounts::Session &s);
+    void ended(const QString &id, int code, bool crashed);
+    void drop(const QString &id, const QString &error = {});
+
+    QNetworkAccessManager m_net;
+    QSettings m_settings;
+    InstanceStore m_instances;
+    VersionList m_versions;
+    Accounts m_accounts;
+    QHash<QString, Run> m_runs;
+    QHash<QString, GameLog *> m_logs;
+};

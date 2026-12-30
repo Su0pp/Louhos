@@ -1,0 +1,31 @@
+pragma Singleton
+import QtQuick
+
+// Material Design glyphs from JetBrainsMono Nerd Font (nf-md-*).
+QtObject {
+    function g(cp) { return String.fromCodePoint(cp) }
+    readonly property string back:     g(0xF004D)
+    readonly property string plus:     g(0xF0415)
+    readonly property string close:    g(0xF0156)
+    readonly property string search:   g(0xF0349)
+    readonly property string check:    g(0xF012C)
+    readonly property string play:     g(0xF040A)
+    readonly property string stop:     g(0xF04DB)
+    readonly property string settings: g(0xF0493)
+    readonly property string account:  g(0xF0004)
+    readonly property string cube:     g(0xF01A7)
+    readonly property string folder:   g(0xF0770)
+    readonly property string trash:    g(0xF0A7A)
+    readonly property string repair:   g(0xF0565)
+    readonly property string refresh:  g(0xF0450)
+    readonly property string copy:     g(0xF018F)
+    readonly property string alert:    g(0xF05D6)
+    readonly property string signOut:  g(0xF0343)
+    readonly property string pencil:   g(0xF03EB)
+
+    // What an instance can look like
+    readonly property var art: [0xF08B7, 0xF04E5, 0xF01A7, 0xF0531, 0xF011A, 0xF024A, 0xF0238, 0xF0463, 0xF01C8, 0xF018B,
+                                0xF0CC6, 0xF023A, 0xF07DF, 0xF0594, 0xF0717, 0xF0498].map(c => g(c))
+    readonly property var colours: ["blue", "magenta", "cyan", "green", "orange", "yellow", "red", "teal"]
+    function colour(name) { return Theme[colours.includes(name) ? name : "blue"] }
+}

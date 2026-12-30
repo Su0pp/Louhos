@@ -1,0 +1,61 @@
+#pragma once
+#include <QAbstractListModel>
+#include <QDateTime>
+#include <QVariantMap>
+#include <QVector>
+#include <qqmlregistration.h>
+
+struct Instance {
+    QString id, name, version, type, colour = QStringLiteral("blue");
+    int icon = 0;
+    QDateTime created, lastPlayed;
+    qint64 playSeconds = 0;
+    int memoryMb = 0, width = 0, height = 0; // 0 = the default
+    QString javaPath, javaArgs, wrapper;
+    // Not saved
+    QString state = QStringLiteral("idle"); // idle, preparing, running
+    double progress = -1;
+    QString status;
+    QString gameDir() const;
+};
+
+// Every instance is a folder: instances/<id>/instance.json and the game's own folder, minecraft/.
+class InstanceStore : public QAbstractListModel
+{
+    Q_OBJECT
+    QML_ELEMENT
+    QML_UNCREATABLE("Core.instances")
+    Q_PROPERTY(int count READ count NOTIFY countChanged)
+public:
+    explicit InstanceStore(QObject *parent = nullptr);
+
+    int rowCount(const QModelIndex &p = {}) const override { return p.isValid() ? 0 : int(m_list.size()); }
+    QVariant data(const QModelIndex &i, int role) const override;
+    QHash<int, QByteArray> roleNames() const override;
+    int count() const { return int(m_list.size()); }
+
+    const Instance *find(const QString &id) const;
+    Q_INVOKABLE QVariantMap get(const QString &id) const;
+    // Returns the new id, or nothing when the folder couldn't be made (see failed).
+    Q_INVOKABLE QString create(const QString &name, const QString &version, const QString &type, int icon, const QString &colour);
+    Q_INVOKABLE void update(const QString &id, const QVariantMap &values);
+    Q_INVOKABLE bool trash(const QString &id);
+    Q_INVOKABLE void openFolder(const QString &id);
+
+    void setState(const QString &id, const QString &state, double progress = -1, const QString &status = {});
+    void started(const QString &id);
+    void addPlaytime(const QString &id, qint64 seconds);
+    static QString slug(const QString &name);
+
+signals:
+    void countChanged();
+    void instanceChanged(const QString &id);
+    void failed(const QString &message);
+
+private:
+    int index(const QString &id) const;
+    QVariantMap map(const Instance &i) const;
+    bool save(const Instance &i);
+    void touch(int row);
+    QVector<Instance> m_list;
+};

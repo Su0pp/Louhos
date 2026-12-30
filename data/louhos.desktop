@@ -1,0 +1,10 @@
+[Desktop Entry]
+Type=Application
+Name=Louhos
+GenericName=Minecraft Launcher
+Comment=Install and play Minecraft
+Exec=louhos
+Icon=louhos
+Terminal=false
+Categories=Game;
+StartupWMClass=louhos
