@@ -5,11 +5,12 @@ import Louhos
 Item {
     id: root
     property string instanceId
-    property string tab: "mod" // mod, resourcepack, shader, worlds, shots, log, settings
+    property string tab: "mod" // mod, resourcepack, shader, datapack (from worlds), worlds, shots, log, settings
     readonly property bool mods: tab === "mod" && !!game.loader
-    readonly property bool contentTab: ["mod", "resourcepack", "shader"].includes(tab)
+    property string worldName // whose data packs are shown
+    readonly property bool contentTab: ["mod", "resourcepack", "shader", "datapack"].includes(tab)
     // contentTab may not have caught up yet when this runs
-    onTabChanged: if (["mod", "resourcepack", "shader"].includes(tab)) Core.content.kind = tab
+    onTabChanged: if (["mod", "resourcepack", "shader", "datapack"].includes(tab)) Core.content.kind = tab
     property bool browsing: false
     property var game: ({})
     signal back
@@ -18,12 +19,13 @@ Item {
     Connections { target: Core; function onCrashChanged(id) { if (id === root.instanceId) root.findings = Core.crash(id) } }
     signal deleteWanted(string id)
     signal copyWanted(string id)
+    signal exportWanted(string id)
     signal groupWanted(string id)
     signal askName(string title, string words, string now, string action, var then)
 
     // Keeps showing the last one while fading out.
     function load() { if (instanceId) { const g = Core.instances.get(instanceId); if (g.instanceId) game = g } }
-    onInstanceIdChanged: { load(); browsing = false; if (instanceId) { Core.content.instance = instanceId; Core.worlds.instance = instanceId; Core.shots.instance = instanceId; Core.modSets.instance = instanceId; findings = Core.crash(instanceId) } }
+    onInstanceIdChanged: { load(); browsing = false; if (instanceId && tab === "datapack") tab = "worlds"; if (instanceId) { Core.content.instance = instanceId; Core.worlds.instance = instanceId; Core.shots.instance = instanceId; Core.modSets.instance = instanceId; findings = Core.crash(instanceId) } }
     Connections { target: Core.instances; function onInstanceChanged(id) { if (id === root.instanceId) root.load() } }
     readonly property string state_: game.state_ || "idle"
     readonly property bool idle: state_ === "idle"
@@ -34,6 +36,7 @@ Item {
         z: 2
         visible: root.browsing
         game: root.game
+        world: root.worldName
         onBack: root.browsing = false
     }
     Item {
@@ -79,25 +82,33 @@ Item {
             compact: bar.width < 880
             options: [{ value: "mod", text: qsTr("Mods"), icon: Icons.puzzle }, { value: "resourcepack", text: qsTr("Resource packs"), icon: Icons.brush }, { value: "shader", text: qsTr("Shaders"), icon: Icons.shader },
                       { value: "worlds", text: qsTr("Worlds"), icon: Icons.world }, { value: "shots", text: qsTr("Screenshots"), icon: Icons.image }, { value: "log", text: qsTr("Log"), icon: Icons.logText }, { value: "settings", text: qsTr("Settings"), icon: Icons.settings }]
-            value: root.tab
+            value: root.tab === "datapack" ? "worlds" : root.tab
             onPicked: v => root.tab = v
         }
         Row {
             anchors.right: parent.right
             anchors.verticalCenter: parent.verticalCenter
-            IconButton { visible: root.contentTab; enabled: root.idle; icon: Icons.undo; tip: qsTr("Undo changes"); onClicked: historyDialog.start(root.game) }
-            IconButton { visible: root.tab === "log"; enabled: log.count > 0; icon: Icons.clipboard; tip: qsTr("Copy the log"); onClicked: log.model.copyAll() }
+            IconButton { visible: root.contentTab && root.tab !== "datapack"; enabled: root.idle; icon: Icons.undo; tip: qsTr("Undo changes"); onClicked: historyDialog.start(root.game) }
             IconButton { icon: Icons.folder; tip: qsTr("Open its folder"); onClicked: root.contentTab ? Core.content.openFolder() : root.tab === "worlds" ? Core.worlds.openFolder() : root.tab === "shots" ? Core.shots.openFolder() : Core.instances.openFolder(root.instanceId) }
             IconButton { visible: root.mods; enabled: root.idle; icon: Icons.speed; tip: qsTr("Add performance mods"); onClicked: Core.modrinth.addPerformance(root.instanceId) }
             IconButton { visible: !root.contentTab; enabled: root.idle; icon: Icons.copy; tip: qsTr("Make a copy"); onClicked: root.copyWanted(root.instanceId) }
+            IconButton { visible: root.mods || root.tab === "settings"; icon: Icons.export_; tip: qsTr("Export as a modpack"); onClicked: root.exportWanted(root.instanceId) }
             IconButton { enabled: root.idle; icon: Icons.repair; tip: qsTr("Check and repair files"); onClicked: Core.repair(root.instanceId) }
             IconButton { enabled: root.idle; icon: Icons.trash; tip: qsTr("Move to Trash"); onClicked: root.deleteWanted(root.instanceId) }
         }
     }
 
+    Item {
+        id: worldBar
+        visible: root.tab === "datapack"
+        anchors { left: tile.left; leftMargin: -8; right: play.right; top: bar.bottom; topMargin: visible ? 10 : 0 }
+        height: visible ? 42 : 0
+        IconButton { id: toWorlds; anchors.verticalCenter: parent.verticalCenter; icon: Icons.back; tip: qsTr("Worlds"); onClicked: root.tab = "worlds" }
+        Label { anchors { left: toWorlds.right; leftMargin: 6; right: parent.right; verticalCenter: parent.verticalCenter } elide: Text.ElideRight; text: qsTr("Data packs of %1").arg(root.worldName); font.pixelSize: Theme.textLg; font.weight: Font.Medium }
+    }
     ContentTab {
         visible: root.contentTab
-        anchors { left: tile.left; right: play.right; top: bar.bottom; topMargin: 12; bottom: parent.bottom }
+        anchors { left: tile.left; right: play.right; top: worldBar.bottom; topMargin: 12; bottom: parent.bottom }
         game: root.game
         onBrowse: kind => { root.browsing = true; browse.start(kind) }
         onLoaderWanted: versionDialog.start()
@@ -108,6 +119,7 @@ Item {
         visible: root.tab === "worlds"
         anchors { left: tile.left; right: play.right; top: bar.bottom; topMargin: 12; bottom: parent.bottom }
         game: root.game
+        onPacksWanted: (folder, name) => { root.worldName = name; Core.content.world = folder; root.tab = "datapack" }
         onTrashWanted: (folder, name) => { worldDialog.folder = folder; worldDialog.name = name; worldDialog.open() }
     }
     ShotsTab {
@@ -126,46 +138,11 @@ Item {
         onSearch: what => { root.browsing = true; browse.find("mod", what) }
         onSettingsWanted: root.tab = "settings"
     }
-    Rectangle {
+    LogPanel {
         visible: root.tab === "log"
         anchors { left: tile.left; right: play.right; top: card.shown ? card.bottom : bar.bottom; topMargin: 12; bottom: parent.bottom; bottomMargin: 24 }
-        radius: Theme.radiusLgx
-        color: Theme.bgDark
-        ListView {
-            id: log
-            property bool follow: true
-            anchors.fill: parent
-            anchors.margins: 14
-            clip: true
-            interactive: false
-            boundsBehavior: Flickable.StopAtBounds
-            reuseItems: true
-            model: root.instanceId || root.game.instanceId ? Core.log(root.instanceId || root.game.instanceId) : null
-            onModelChanged: { follow = true; Qt.callLater(positionViewAtEnd) }
-            onCountChanged: if (follow) Qt.callLater(positionViewAtEnd)
-            onContentYChanged: if (logBar.pressed || wheel.pressedOrMoving) follow = atYEnd
-            ScrollBar.vertical: ScrollBarM3 { id: logBar }
-            WheelScroller {
-                id: wheel
-                flick: log
-                readonly property bool pressedOrMoving: moving.running
-                Timer { id: moving; interval: 400 }
-                onWheeled: { log.follow = false; moving.restart() }
-            }
-            delegate: Text {
-                required property string line
-                required property string level
-                width: log.width - 10
-                text: line
-                textFormat: Text.PlainText
-                wrapMode: Text.WrapAtWordBoundaryOrAnywhere
-                font.family: Theme.monoFont
-                font.pixelSize: Theme.textSm
-                lineHeight: 1.25
-                color: level === "error" ? Theme.red : level === "warn" ? Theme.yellow : Theme.fgDark
-            }
-        }
-        Label { visible: log.count === 0; anchors.centerIn: parent; text: qsTr("What Minecraft prints shows up here"); color: Theme.dark5 }
+        instanceId: root.game.instanceId || ""
+        onShareWanted: l => shareDialog.start(l)
     }
 
     Flickable {
@@ -334,6 +311,7 @@ Item {
         }
     }
     HistoryDialog { id: historyDialog }
+    ShareLogDialog { id: shareDialog }
     ShotViewer { id: viewer }
     Dialog_ {
         id: worldDialog

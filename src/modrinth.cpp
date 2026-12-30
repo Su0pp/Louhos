@@ -50,7 +50,7 @@ QVariant Modrinth::data(const QModelIndex &i, int role) const
 
 void Modrinth::touch()
 {
-    m_installed = Content::installedProjects(m_instance);
+    m_installed = Content::installedProjects(m_instance, m_world);
     if (!m_hits.isEmpty()) emit dataChanged(index(0), index(int(m_hits.size()) - 1), { Qt::UserRole + 6 });
 }
 
@@ -74,6 +74,7 @@ void Modrinth::get(const QString &path, const QList<QPair<QString, QString>> &qu
 QStringList Modrinth::loadersFor(const QString &kind, const QString &loader)
 {
     if (kind == QLatin1String("resourcepack")) return { QStringLiteral("minecraft") };
+    if (kind == QLatin1String("datapack")) return { QStringLiteral("datapack") };
     if (kind == QLatin1String("shader")) return { QStringLiteral("iris"), QStringLiteral("optifine") };
     if (loader == QLatin1String("quilt")) return { QStringLiteral("quilt"), QStringLiteral("fabric") }; // Quilt runs Fabric's mods
     return { loader };
@@ -84,6 +85,7 @@ void Modrinth::open(const QString &instance, const QString &kind)
     if (kind != QLatin1String("modpack") && !m_store->find(instance)) return;
     m_instance = instance;
     m_kind = kind;
+    m_world = kind == QLatin1String("datapack") ? m_content->world() : QString();
     m_query.clear();
     emit queryChanged();
     search(true);
@@ -183,7 +185,8 @@ void Modrinth::install(const QString &project)
     j->project = project;
     j->game = i->version;
     j->loaders = loadersFor(m_kind, i->loader);
-    j->have = Content::installedProjects(m_instance);
+    j->world = m_world;
+    j->have = Content::installedProjects(m_instance, j->world);
     j->have.remove(project);
     j->queue << Want{ project, {} };
     m_jobs.insert(key, j);
@@ -243,7 +246,8 @@ Modrinth::JobPtr Modrinth::updateJob(const QString &instance, const QString &kin
     j->project = QStringLiteral("update");
     j->game = i->version;
     j->loaders = loadersFor(j->kind, i->loader);
-    j->have = Content::installedProjects(i->id);
+    j->world = kind == QLatin1String("datapack") ? m_content->world() : QString();
+    j->have = Content::installedProjects(i->id, j->world);
     for (auto it = versions.begin(); it != versions.end(); ++it) {
         j->replacing.insert(it.key());
         j->have.remove(it.key());
@@ -347,7 +351,7 @@ static QString moveIn(const QString &game, const QString &staging, QJsonObject &
             if (enough) { entries.remove(rel); continue; }
         }
         for (const QString &key : idx.keys()) {
-            if (idx.value(key).toObject().value(QLatin1String("project")).toString() != project) continue;
+            if (idx.value(key).toObject().value(QLatin1String("project")).toString() != project || QFileInfo(key).path() != QFileInfo(rel).path()) continue;
             for (const QString &file : { game + u'/' + key, game + u'/' + key + off })
                 if (QFileInfo::exists(file)) { disabled = file.endsWith(off); Util::trash(file); }
             idx.remove(key);
@@ -359,6 +363,14 @@ static QString moveIn(const QString &game, const QString &staging, QJsonObject &
     }
     Util::writeJson(Content::indexFile(instance), idx);
     return wrong;
+}
+
+// Some publish a data pack and the same thing as a mod in one version.
+static QJsonObject zipFile(const QJsonObject &version)
+{
+    for (const QJsonValue &f : version.value(QLatin1String("files")).toArray())
+        if (f.toObject().value(QLatin1String("filename")).toString().endsWith(QLatin1String(".zip"), Qt::CaseInsensitive)) return f.toObject();
+    return Modrinth::mainFile(version);
 }
 
 void Modrinth::fetch(const JobPtr &j)
@@ -375,12 +387,12 @@ void Modrinth::fetch(const JobPtr &j)
         QString title;
         for (const QJsonObject &v : std::as_const(j->versions)) {
             const QString pid = v.value(QLatin1String("project_id")).toString();
-            const QJsonObject p = projects.value(pid), f = mainFile(v);
-            const QString type = pid == j->project || j->replacing.contains(pid) ? j->kind : p.value(QLatin1String("project_type")).toString(QStringLiteral("mod"));
-            const QString name = f.value(QLatin1String("filename")).toString(), rel = Content::folder(type) + u'/' + name;
+            const QJsonObject p = projects.value(pid), f = j->world.isEmpty() ? mainFile(v) : zipFile(v);
+            const QString type = !j->world.isEmpty() || pid == j->project || j->replacing.contains(pid) ? j->kind : p.value(QLatin1String("project_type")).toString(QStringLiteral("mod"));
+            const QString name = f.value(QLatin1String("filename")).toString(), rel = Content::folder(type, j->world) + u'/' + name;
             FileTask t;
             t.url = QUrl(f.value(QLatin1String("url")).toString());
-            t.path = name.contains(u'/') ? QString() : Util::safeJoin(j->staging + u'/' + Content::folder(type), name);
+            t.path = name.contains(u'/') ? QString() : Util::safeJoin(j->staging + u'/' + Content::folder(type, j->world), name);
             t.sha1 = f.value(QLatin1String("hashes")).toObject().value(QLatin1String("sha1")).toString().toLower();
             t.size = f.value(QLatin1String("size")).toInteger(-1);
             if (t.path.isEmpty() || t.url.scheme() != QLatin1String("https") || !Util::isSha1(t.sha1)) { end(j, tr("Modrinth sent something unreadable.")); return; }
@@ -404,7 +416,7 @@ void Modrinth::place(const JobPtr &j, QJsonObject entries, const QString &title)
     QString one;
     for (const QJsonValue &e : std::as_const(entries))
         if (j->replacing.contains(e.toObject().value(QLatin1String("project")).toString())) one = e.toObject().value(QLatin1String("title")).toString();
-    if (!j->following) // that one was kept before the version changed
+    if (!j->following && j->world.isEmpty()) // that one was kept before the version changed
         History::take(j->instance, !j->set.isEmpty() ? tr("Before adding performance mods") : j->replacing.isEmpty() ? tr("Before adding %1").arg(title)
                                  : j->replacing.size() == 1 ? tr("Before updating %1").arg(one) : tr("Before updating %1 at once").arg(j->replacing.size()));
     const QString wrong = entries.isEmpty() ? QString() : moveIn(game, j->staging, entries, asked);

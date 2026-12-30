@@ -2,7 +2,7 @@ import QtQuick
 import QtQuick.Controls
 import Louhos
 
-// Mods, resource packs and shaders of an instance.
+// Mods, resource packs and shaders of an instance, or the data packs of a world.
 Item {
     id: root
     property var game: ({})
@@ -17,7 +17,7 @@ Item {
     readonly property var content: Core.content
     readonly property bool mods: content.kind === "mod"
     readonly property bool needsLoader: mods && !game.loader
-    readonly property string what: mods ? qsTr("mods") : content.kind === "shader" ? qsTr("shaders") : qsTr("resource packs")
+    readonly property string what: mods ? qsTr("mods") : content.kind === "shader" ? qsTr("shaders") : content.kind === "datapack" ? qsTr("data packs") : qsTr("resource packs")
 
     Rectangle {
         id: pack

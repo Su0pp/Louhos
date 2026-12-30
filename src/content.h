@@ -21,7 +21,8 @@ class Content : public QAbstractListModel
     QML_ELEMENT
     QML_UNCREATABLE("Core.content")
     Q_PROPERTY(QString instance READ instance WRITE setInstance NOTIFY placeChanged)
-    Q_PROPERTY(QString kind READ kind WRITE setKind NOTIFY placeChanged) // mod, resourcepack, shader
+    Q_PROPERTY(QString kind READ kind WRITE setKind NOTIFY placeChanged) // mod, resourcepack, shader, datapack
+    Q_PROPERTY(QString world READ world WRITE setWorld NOTIFY placeChanged) // whose data packs, for the kind datapack
     Q_PROPERTY(int count READ count NOTIFY loaded)
     Q_PROPERTY(int updates READ updates NOTIFY updatesChanged) // how many have a newer version
     Q_PROPERTY(bool busy READ busy NOTIFY loaded)
@@ -50,6 +51,8 @@ public:
     void setInstance(const QString &id);
     QString kind() const { return m_kind; }
     void setKind(const QString &k);
+    QString world() const { return m_world; }
+    void setWorld(const QString &folder);
 
     Q_INVOKABLE void setEnabled(const QString &file, bool on);
     Q_INVOKABLE void remove(const QString &file); // to the Trash
@@ -57,12 +60,12 @@ public:
     Q_INVOKABLE void openFolder();
     void refresh();
 
-    static QString folder(const QString &kind);
+    static QString folder(const QString &kind, const QString &world = {});
     static QString indexFile(const QString &instance);
     static QJsonObject readIndex(const QString &instance);
     static QJsonObject indexEntry(const QJsonObject &version, const QJsonObject &project, const QString &sha1);
     static bool addToIndex(const QString &instance, const QJsonObject &entries);
-    static QSet<QString> installedProjects(const QString &instance);
+    static QSet<QString> installedProjects(const QString &instance, const QString &world = {}); // world: only its data packs
     static Item read(const QString &path, const QString &kind); // what the file says about itself
     static Item known(const QString &path, const QString &kind); // the same, remembered until the file changes
     QStringList modIds(const QString &instance) const { return instance == m_instance ? m_modIds : QStringList(); }
@@ -78,10 +81,11 @@ private:
     void identify();
     void checkUpdates();
     void post(const QString &path, const QJsonObject &body, const std::function<void(const QJsonObject &)> &then);
-    QString dir(const QString &kind) const;
+    QString dir() const;
+    QString place() const { return folder(m_kind, m_world); }
     QNetworkAccessManager *m_net;
     InstanceStore *m_store;
-    QString m_instance, m_kind = QStringLiteral("mod");
+    QString m_instance, m_kind = QStringLiteral("mod"), m_world;
     QVector<Item> m_items;
     QStringList m_modIds;
     QHash<QString, Update> m_updates;

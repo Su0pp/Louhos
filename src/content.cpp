@@ -23,8 +23,9 @@
 static const QString Off = QStringLiteral(".disabled");
 static QString plain(const QString &file) { return file.endsWith(Off) ? file.chopped(Off.size()) : file; }
 
-QString Content::folder(const QString &kind)
+QString Content::folder(const QString &kind, const QString &world)
 {
+    if (kind == QLatin1String("datapack")) return QStringLiteral("saves/%1/datapacks").arg(world);
     return kind == QLatin1String("resourcepack") ? QStringLiteral("resourcepacks")
          : kind == QLatin1String("shader") ? QStringLiteral("shaderpacks") : QStringLiteral("mods");
 }
@@ -51,13 +52,14 @@ QJsonObject Content::indexEntry(const QJsonObject &v, const QJsonObject &p, cons
              { "sha1", sha1 }, { "requires", needs } };
 }
 
-QSet<QString> Content::installedProjects(const QString &id)
+QSet<QString> Content::installedProjects(const QString &id, const QString &world)
 {
+    const QString saves = QStringLiteral("saves/"), from = world.isEmpty() ? QString() : folder(QStringLiteral("datapack"), world) + u'/';
     QSet<QString> out;
     const QJsonObject o = readIndex(id);
     const QString game = Util::path(QStringLiteral("instances/%1/minecraft/").arg(id));
     for (auto it = o.begin(); it != o.end(); ++it)
-        if (QFileInfo::exists(game + it.key()) || QFileInfo::exists(game + it.key() + Off))
+        if ((from.isEmpty() ? !it.key().startsWith(saves) : it.key().startsWith(from)) && (QFileInfo::exists(game + it.key()) || QFileInfo::exists(game + it.key() + Off)))
             out.insert(it.value().toObject().value(QLatin1String("project")).toString());
     out.remove(QString());
     return out;
@@ -104,9 +106,9 @@ QVariant Content::data(const QModelIndex &i, int role) const
     return {};
 }
 
-QString Content::dir(const QString &kind) const
+QString Content::dir() const
 {
-    return Util::path(QStringLiteral("instances/%1/minecraft/").arg(m_instance)) + folder(kind);
+    return Util::path(QStringLiteral("instances/%1/minecraft/").arg(m_instance)) + place();
 }
 
 void Content::setInstance(const QString &id)
@@ -117,6 +119,21 @@ void Content::setInstance(const QString &id)
     m_checked.clear();
     emit updatesChanged();
     m_modIds.clear();
+    beginResetModel();
+    m_items.clear();
+    endResetModel();
+    emit placeChanged();
+    refresh();
+}
+
+void Content::setWorld(const QString &w)
+{
+    if (w == m_world || w.contains(u'/') || w == QLatin1String("..")) return;
+    m_world = w;
+    if (m_kind != QLatin1String("datapack")) return;
+    m_updates.clear();
+    m_checked.clear();
+    emit updatesChanged();
     beginResetModel();
     m_items.clear();
     endResetModel();
@@ -142,8 +159,8 @@ void Content::refresh()
 {
     if (!m_watch.directories().isEmpty()) m_watch.removePaths(m_watch.directories());
     if (!m_instance.isEmpty()) {
-        QDir().mkpath(dir(m_kind));
-        m_watch.addPath(dir(m_kind));
+        QDir().mkpath(dir());
+        m_watch.addPath(dir());
     }
     scan();
 }
@@ -227,7 +244,7 @@ void Content::scan()
     m_busy = m_items.isEmpty();
     emit loaded();
     QPointer<Content> self(this);
-    QThreadPool::globalInstance()->start([self, gen, kind = m_kind, dir = dir(m_kind), id = m_instance] {
+    QThreadPool::globalInstance()->start([self, gen, kind = m_kind, dir = dir(), place = place(), id = m_instance] {
         const QJsonObject idx = readIndex(id);
         QVector<Item> items;
         QStringList ids;
@@ -236,7 +253,7 @@ void Content::scan()
             const bool pack = f.isDir() || name.endsWith(QLatin1String(".zip"), Qt::CaseInsensitive);
             if (kind == QLatin1String("mod") ? f.isDir() || !name.endsWith(QLatin1String(".jar"), Qt::CaseInsensitive) : !pack) continue;
             Item i = known(f.absoluteFilePath(), kind);
-            const QJsonObject o = idx.value(folder(kind) + u'/' + name).toObject();
+            const QJsonObject o = idx.value(place + u'/' + name).toObject();
             if (!o.isEmpty()) {
                 i.project = o.value(QLatin1String("project")).toString();
                 i.icon = o.value(QLatin1String("icon")).toString();
@@ -282,16 +299,16 @@ void Content::identify()
 {
     QStringList paths;
     for (const Item &i : std::as_const(m_items)) {
-        const QString path = dir(m_kind) + u'/' + i.file;
+        const QString path = dir() + u'/' + i.file;
         if (!i.project.isEmpty() || QFileInfo(path).isDir() || m_asked.contains(plain(path))) continue;
         m_asked.insert(plain(path));
         paths << path;
     }
     if (paths.isEmpty()) return;
     QPointer<Content> self(this);
-    QThreadPool::globalInstance()->start([self, paths, id = m_instance, kind = m_kind] {
+    QThreadPool::globalInstance()->start([self, paths, id = m_instance, place = place()] {
         QHash<QString, QString> byHash; // checksum -> name in the index
-        for (const QString &p : paths) byHash.insert(Util::sha1OfFile(p), folder(kind) + u'/' + plain(QFileInfo(p).fileName()));
+        for (const QString &p : paths) byHash.insert(Util::sha1OfFile(p), place + u'/' + plain(QFileInfo(p).fileName()));
         byHash.remove(QString());
         QMetaObject::invokeMethod(qApp, [self, byHash, id] {
             if (!self || byHash.isEmpty()) return;
@@ -334,7 +351,7 @@ void Content::identify()
 
 void Content::setEnabled(const QString &file, bool on)
 {
-    const QString d = dir(m_kind) + u'/', from = Util::safeJoin(dir(m_kind), file), to = d + plain(file) + (on ? QString() : Off);
+    const QString d = dir() + u'/', from = Util::safeJoin(dir(), file), to = d + plain(file) + (on ? QString() : Off);
     if (from.isEmpty() || from == to) return;
     if (QFileInfo::exists(to)) emit message(tr("There's already a file called %1.").arg(QFileInfo(to).fileName()), true);
     else if (!QFile::rename(from, to)) emit message(tr("Couldn't rename %1.").arg(file), true);
@@ -346,16 +363,16 @@ void Content::remove(const QString &file)
     Item gone;
     for (const Item &i : std::as_const(m_items))
         if (i.file == file) gone = i;
-    const QString path = Util::safeJoin(dir(m_kind), file);
+    const QString path = Util::safeJoin(dir(), file);
     if (gone.file.isEmpty() || path.isEmpty()) return;
-    History::take(m_instance, tr("Before removing %1").arg(gone.name));
+    if (m_kind != QLatin1String("datapack")) History::take(m_instance, tr("Before removing %1").arg(gone.name));
     if (!Util::trash(path)) { emit message(tr("Couldn't move %1 to the Trash.").arg(gone.name), true); return; }
     QStringList need;
     if (!gone.project.isEmpty())
         for (const Item &i : std::as_const(m_items))
             if (i.file != file && i.enabled && i.requires_.contains(gone.project)) need << i.name;
     QJsonObject idx = readIndex(m_instance);
-    idx.remove(folder(m_kind) + u'/' + plain(file));
+    idx.remove(place() + u'/' + plain(file));
     Util::writeJson(indexFile(m_instance), idx);
     m_asked.remove(plain(path));
     if (need.isEmpty()) emit message(tr("%1 is in the Trash.").arg(gone.name), false);
@@ -370,7 +387,7 @@ void Content::addFiles(const QList<QUrl> &files)
         const QFileInfo f(u.toLocalFile());
         const QString want = m_kind == QLatin1String("mod") ? QStringLiteral("jar") : QStringLiteral("zip");
         if (!f.isFile() || f.suffix().compare(want, Qt::CaseInsensitive) != 0) { emit message(tr("%1 isn't a .%2 file.").arg(f.fileName(), want), true); continue; }
-        const QString to = dir(m_kind) + u'/' + f.fileName();
+        const QString to = dir() + u'/' + f.fileName();
         if (QFileInfo::exists(to)) { emit message(tr("%1 is already there.").arg(f.fileName()), true); continue; }
         if (QFile::copy(f.absoluteFilePath(), to)) ++added;
         else emit message(tr("Couldn't copy %1.").arg(f.fileName()), true);
@@ -378,7 +395,7 @@ void Content::addFiles(const QList<QUrl> &files)
     if (added) scan();
 }
 
-void Content::openFolder() { if (!m_instance.isEmpty()) QDesktopServices::openUrl(QUrl::fromLocalFile(dir(m_kind))); }
+void Content::openFolder() { if (!m_instance.isEmpty()) QDesktopServices::openUrl(QUrl::fromLocalFile(dir())); }
 
 // ---- Newer versions
 
@@ -415,7 +432,7 @@ void Content::checkUpdates()
     }
     QStringList all = stable + any;
     all.sort();
-    const QString key = in->version + u'|' + in->loader + u'|' + QString::number(bare.size()) + u'|' + all.join(u',');
+    const QString key = m_world + u'|' + in->version + u'|' + in->loader + u'|' + QString::number(bare.size()) + u'|' + all.join(u',');
     if (all.isEmpty() || key == m_checked) return;
     m_checked = key;
     const QString instance = m_instance, kind = m_kind;

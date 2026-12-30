@@ -64,7 +64,7 @@ private:
     struct Hit { QString id, slug, title, text, author, icon; qint64 downloads = 0; };
     struct Want { QString project, version; };
     struct Job {
-        QString instance, kind, project, game;
+        QString instance, kind, project, game, world;
         QStringList loaders, off;
         bool following = false;
         QHash<QString, QString> set; // project -> name: several at once, each only if there's one that fits
@@ -93,6 +93,7 @@ private:
     QNetworkAccessManager *m_net;
     InstanceStore *m_store;
     Content *m_content;
+    QString m_world; // whose data packs
     QString m_instance, m_kind = QStringLiteral("mod"), m_query, m_error;
     QVector<Hit> m_hits;
     int m_total = 0;

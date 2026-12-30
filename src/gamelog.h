@@ -24,9 +24,11 @@ public:
     void note(const QString &text, const QString &level = QStringLiteral("info"));
     void clear();
     Q_INVOKABLE void copyAll() const;
+    QString text() const;
 
 signals:
     void countChanged();
+    void printed(const QStringList &lines);
 
 private:
     struct Line { QString text, level; };

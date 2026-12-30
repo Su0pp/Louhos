@@ -7,6 +7,7 @@ Item {
     property var game: ({})
     readonly property var worlds: Core.worlds
     readonly property bool idle: game.state_ === "idle"
+    signal packsWanted(string folder, string name)
     signal trashWanted(string folder, string name)
 
     Rectangle {
@@ -89,6 +90,7 @@ Item {
                     anchors { right: parent.right; rightMargin: 14; verticalCenter: parent.verticalCenter }
                     spacing: 4
                     M3Button { visible: row.backupCount > 0; anchors.verticalCenter: parent.verticalCenter; height: 36; style: "text"; text: row.backupCount === 1 ? qsTr("1 backup") : qsTr("%1 backups").arg(row.backupCount); onClicked: backups.start(row.folder, row.name) }
+                    IconButton { visible: !row.gone && Format.hasDataPacks(root.game.version); icon: Icons.layers; tip: qsTr("Data packs"); onClicked: root.packsWanted(row.folder, row.name) }
                     IconButton { visible: !row.gone; enabled: root.idle; icon: Icons.archive; tip: qsTr("Back up now"); onClicked: root.worlds.backup(row.folder) }
                     IconButton { visible: !row.gone; enabled: root.idle; icon: Icons.trash; tip: qsTr("Move to Trash"); onClicked: root.trashWanted(row.folder, row.name) }
                     IconButton { visible: !row.gone && root.worlds.canOpen && Core.accounts.count > 0; enabled: root.idle; icon: Icons.play; iconColor: Theme.primary; tip: qsTr("Play this world"); onClicked: Core.play(root.game.instanceId, row.folder) }

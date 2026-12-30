@@ -26,5 +26,10 @@ QtObject {
     function windowNote(mode) {
         return mode === "windowed" ? qsTr("A tiling window manager may still pick its own size.") : mode === "fullscreen" ? qsTr("At your screen's own resolution") : ""
     }
+    // Data packs came with 1.13, in the snapshot 17w43a
+    function hasDataPacks(version) {
+        const r = /^1\.(\d+)/.exec(version || ""), s = /^(\d\d)w(\d\d)/.exec(version || "")
+        return r ? Number(r[1]) >= 13 : s ? Number(s[1]) * 100 + Number(s[2]) >= 1743 : /^\d/.test(version || "")
+    }
     function size(n) { return n >= 1e9 ? qsTr("%1 GB").arg((n / 1e9).toFixed(n < 1e10 ? 1 : 0)) : n >= 1e6 ? qsTr("%1 MB").arg(Math.round(n / 1e6)) : n > 0 ? qsTr("under 1 MB") : qsTr("Nothing") }
 }

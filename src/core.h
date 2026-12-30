@@ -1,6 +1,7 @@
 #pragma once
 #include "accounts.h"
 #include "content.h"
+#include "discord.h"
 #include "history.h"
 #include "modcheck.h"
 #include "modsets.h"
@@ -9,6 +10,7 @@
 #include "instances.h"
 #include "loaders.h"
 #include "modrinth.h"
+#include "packexport.h"
 #include "packs.h"
 #include "shots.h"
 #include "storage.h"
@@ -34,6 +36,10 @@ class Core : public QObject
     Q_PROPERTY(Content *content READ content CONSTANT)
     Q_PROPERTY(History *history READ history CONSTANT)
     Q_PROPERTY(ModCheck *modCheck READ modCheck CONSTANT)
+    Q_PROPERTY(PackExport *packExport READ packExport CONSTANT)
+    Q_PROPERTY(bool discordOn READ discordOn WRITE setDiscordOn NOTIFY settingsChanged)
+    Q_PROPERTY(bool discordServer READ discordServer WRITE setDiscordServer NOTIFY settingsChanged) // also says which server
+    Q_PROPERTY(QVariantMap sharedLog READ sharedLog NOTIFY sharedLogChanged) // { busy, url, error }
     Q_PROPERTY(ModSets *modSets READ modSets CONSTANT)
     Q_PROPERTY(Storage *storage READ storage CONSTANT)
     Q_PROPERTY(QString shareNew READ shareNew WRITE setShareNew NOTIFY settingsChanged) // what new instances share
@@ -64,6 +70,18 @@ public:
     LoaderList *loaders() { return &m_loaders; }
     History *history() { return &m_history; }
     ModCheck *modCheck() { return &m_modCheck; }
+    PackExport *packExport() { return &m_packExport; }
+    bool discordOn() const { return m_settings.value(QStringLiteral("discord/on"), true).toBool(); }
+    void setDiscordOn(bool on);
+    bool discordServer() const { return m_settings.value(QStringLiteral("discord/server"), false).toBool(); }
+    void setDiscordServer(bool on);
+    QVariantMap sharedLog() const { return m_sharedLog; }
+    // Older ones on disk, newest first: { name, file, date }
+    Q_INVOKABLE QVariantList logFiles(const QString &id) const;
+    Q_INVOKABLE GameLog *openLog(const QString &id, const QString &file);
+    Q_INVOKABLE void shareLog(GameLog *log); // puts it on mclo.gs
+    Q_INVOKABLE void forgetSharedLog() { m_sharedLog.clear(); emit sharedLogChanged(); }
+    Q_INVOKABLE void openUrl(const QString &url) const;
     ModSets *modSets() { return &m_modSets; }
     Storage *storage() { return &m_storage; }
     QString shareNew() const { return m_settings.value(QStringLiteral("instances/share")).toString(); }
@@ -117,6 +135,7 @@ signals:
     void showWindow();
     void needWindow(); // only if it isn't there
     void openInstance(const QString &id);
+    void sharedLogChanged();
     void gameShown(); // its window is about to be there
     void crashChanged(const QString &id);
 
@@ -128,7 +147,9 @@ private:
         bool stopping = false, shown = false;
         QString world;
         QDateTime started;
+        QString place = QStringLiteral("menu"); // see Discord::place
     };
+    void tellDiscord();
     void explain(const QString &id, const QDateTime &since);
     void prepare(const QString &id, bool verify, const QString &world = {});
     void launch(const QString &id, const Installed &in);
@@ -144,6 +165,11 @@ private:
     LoaderList m_loaders;
     History m_history;
     ModCheck m_modCheck;
+    PackExport m_packExport;
+    Discord m_discord;
+    QHash<QString, std::pair<QString, QString>> m_packLooks; // modpack -> name and picture
+    QVariantMap m_sharedLog;
+    QHash<QString, GameLog *> m_oldLogs;
     ModSets m_modSets;
     Storage m_storage;
     Content m_content;

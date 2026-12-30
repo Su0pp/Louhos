@@ -7,6 +7,7 @@ Item {
     id: root
     property var game: ({})
     property string kind: "mod"
+    property string world // the one data packs are for
     signal back
     signal packWanted(string project, string name, string icon)
     function find(k, what) { start(k); search.text = what; store.query = what }
@@ -19,11 +20,11 @@ Item {
     Column {
         anchors { left: backButton.right; leftMargin: 10; verticalCenter: backButton.verticalCenter }
         spacing: 1
-        Label { text: root.packs ? qsTr("Modpacks") : root.kind === "mod" ? qsTr("Add mods") : root.kind === "shader" ? qsTr("Add shaders") : qsTr("Add resource packs"); font.pixelSize: 18; font.weight: Font.Medium }
+        Label { text: root.packs ? qsTr("Modpacks") : root.kind === "mod" ? qsTr("Add mods") : root.kind === "shader" ? qsTr("Add shaders") : root.kind === "datapack" ? qsTr("Add data packs") : qsTr("Add resource packs"); font.pixelSize: 18; font.weight: Font.Medium }
         Label {
             font.pixelSize: Theme.textSm
             color: Theme.textVariant
-            text: root.packs ? qsTr("Each one becomes an instance of its own") : qsTr("For %1: Minecraft %2%3").arg(root.game.name || "").arg(root.game.version || "").arg(root.kind === "mod" && root.game.loader ? ", " + Core.loaders.title(root.game.loader) : "")
+            text: root.packs ? qsTr("Each one becomes an instance of its own") : root.kind === "datapack" ? qsTr("For the world %1, Minecraft %2").arg(root.world).arg(root.game.version || "") : qsTr("For %1: Minecraft %2%3").arg(root.game.name || "").arg(root.game.version || "").arg(root.kind === "mod" && root.game.loader ? ", " + Core.loaders.title(root.game.loader) : "")
         }
     }
     M3Button { visible: root.packs; anchors { right: parent.right; rightMargin: 28; verticalCenter: backButton.verticalCenter } style: "tonal"; icon: Icons.folder; text: qsTr("Open a file"); onClicked: Core.packs.pickFile() }

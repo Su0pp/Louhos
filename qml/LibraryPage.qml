@@ -8,6 +8,7 @@ Item {
     signal newWanted
     signal signInWanted
     signal copyWanted(string id)
+    signal exportWanted(string id)
     signal groupWanted(string id)
     signal deleteWanted(string id)
 
@@ -96,12 +97,13 @@ Item {
         property var game: ({})
         width: 230
         rows: { const idle = game.state_ === "idle"; return [{ text: qsTr("Play"), icon: Icons.play, value: "play", off: !idle }, { text: qsTr("Open its folder"), icon: Icons.folder, value: "folder" },
-               { text: qsTr("Make a copy"), icon: Icons.copy, value: "copy", off: !idle }, { text: game.group ? qsTr("Change the group") : qsTr("Put in a group"), icon: Icons.tag, value: "group" }, { line: true },
+               { text: qsTr("Make a copy"), icon: Icons.copy, value: "copy", off: !idle }, { text: qsTr("Export as a modpack"), icon: Icons.export_, value: "export" }, { text: game.group ? qsTr("Change the group") : qsTr("Put in a group"), icon: Icons.tag, value: "group" }, { line: true },
                { text: qsTr("Move to Trash"), icon: Icons.trash, value: "trash", danger: true, off: !idle }] }
         onPicked: v => {
             if (v === "play") Core.play(instanceId)
             else if (v === "folder") Core.instances.openFolder(instanceId)
             else if (v === "copy") root.copyWanted(instanceId)
+            else if (v === "export") root.exportWanted(instanceId)
             else if (v === "group") root.groupWanted(instanceId)
             else root.deleteWanted(instanceId)
         }

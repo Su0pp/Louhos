@@ -40,6 +40,8 @@ account that owns Minecraft: Java Edition. Without one, only Minecraft's own dem
 - Worlds with their size, mode and version: back them up, restore them, add one from a zip or folder, or start Minecraft
   right in one (1.20 and newer). Backups are ordinary zip files, and can be made automatically after playing and before
   changing Minecraft version
+- Data packs from Modrinth for each world (Minecraft 1.13 and newer)
+- Exporting an instance as an `.mrpack`. Files on Modrinth go in as links, and you choose what else to put in
 - Screenshots, with a viewer
 - After a crash, what probably went wrong and a button that helps: finding a missing mod, switching off a broken one,
   changing the memory
@@ -53,7 +55,10 @@ account that owns Minecraft: Java Edition. Without one, only Minecraft's own dem
 - Memory, Java arguments, wrapper command (such as `gamemoderun`) and Java for each instance
 - Colours from the wallpaper set by NewShell or hyprpaper, or plain Tokyo Night
 - Instances in [Pelihalli](https://github.com/Su0pp/Pelihalli)'s library, and starting them from scripts or shortcuts
-- The game's log, playtime, and starting offline once a version is installed and you have signed in
+- The game's log with search and filters for warnings and errors, older logs and crash reports, and sharing one with a link
+- What you're playing on Discord: the version or modpack, alone or on a server, and for how long. Showing which server
+  is a separate setting that starts switched off
+- Playtime, and starting offline once a version is installed and you have signed in
 
 ## Roadmap
 
@@ -67,9 +72,11 @@ account that owns Minecraft: Java Edition. Without one, only Minecraft's own dem
 - [x] **6. Safer updates:** checking mods before changing Minecraft version, undo, window size and fullscreen, hiding Louhos while playing
 - [x] **7. More instances, less work:** copying an instance, searching, sorting and grouping the library, the same game
       settings in several instances, sets of mods to switch together, a set of performance mods, a page for disk space
-- [ ] **8. Sharing:** exporting an instance as an `.mrpack`, data packs, searching the log and sharing it, showing what
+- [x] **8. Sharing:** exporting an instance as an `.mrpack`, data packs, searching the log and sharing it, showing what
       you play on Discord
-- [ ] **9. Your player:** skins and capes, a server list
+- [ ] **9. Your player:** skins, the capes your account owns, and a server list with who's online
+- [ ] **10. NixOS:** a flake, and running Minecraft and its Java on NixOS
+- [ ] **11. Optimisation:** less work for the processor, starting with opening an instance
 
 ## Starting an instance from elsewhere
 
@@ -93,7 +100,10 @@ The sign-in is kept in your desktop's keyring, or in a file only you can read if
 only to Microsoft, Xbox Live and Minecraft services. Louhos has no server of its own and collects no data. Mod
 searches, and the checksums of installed mods when looking for updates, go to Modrinth without your account. The faces of
 accounts come from their public skins at Mojang.
-Signing out in Louhos deletes it from your computer. You can also remove Louhos' access at
+Sharing a log sends it to [mclo.gs](https://mclo.gs), only after you confirm it, and anyone with the link can read it.
+What you're playing goes to the Discord app on your own computer; switch it off in Settings. The name you gave the
+instance is never sent, and neither are servers' bare IP addresses.
+Signing out in Louhos deletes the sign-in from your computer. You can also remove Louhos' access at
 [account.live.com/consent/Manage](https://account.live.com/consent/Manage).
 
 ## Dependencies

@@ -58,7 +58,7 @@ ApplicationWindow {
     Shortcut { sequence: "Ctrl+N"; onActivated: { win.page = "library"; newDialog.start() } }
     Shortcut { sequence: "Ctrl+,"; onActivated: win.page = "settings" }
     Shortcut { sequence: "Escape"; enabled: win.page === "modpacks" || win.page === "import"; onActivated: win.home() }
-    Shortcut { sequence: "Escape"; enabled: win.openId !== "" && win.page === "library"; onActivated: if (instancePage.browsing) instancePage.browsing = false; else win.openId = "" }
+    Shortcut { sequence: "Escape"; enabled: win.openId !== "" && win.page === "library"; onActivated: if (instancePage.browsing) instancePage.browsing = false; else if (instancePage.tab === "datapack") instancePage.tab = "worlds"; else win.openId = "" }
     Shortcut { sequence: "Ctrl+Q"; onActivated: win.close() }
 
     component RailItem: Item {
@@ -141,6 +141,7 @@ ApplicationWindow {
             onNewWanted: newDialog.start()
             onSignInWanted: win.page = "accounts"
             onCopyWanted: id => copyDialog.start(id)
+            onExportWanted: id => exportDialog.start(id)
             onGroupWanted: id => win.group(id)
             onDeleteWanted: id => win.trash(id)
         }
@@ -155,6 +156,7 @@ ApplicationWindow {
             onPackWanted: game => packDialog.change(game)
             onDeleteWanted: id => win.trash(id)
             onCopyWanted: id => copyDialog.start(id)
+            onExportWanted: id => exportDialog.start(id)
             onGroupWanted: id => win.group(id)
             onAskName: (t, w, n, a, f) => nameDialog.ask(t, w, n, a, [], false, f)
         }
@@ -217,6 +219,7 @@ ApplicationWindow {
     Shortcut { sequence: "Escape"; enabled: win.page === "storage"; onActivated: win.page = "settings" }
     AskName { id: nameDialog }
     CopyDialog { id: copyDialog }
+    ExportDialog { id: exportDialog }
     PackDialog { id: packDialog; onInstalling: win.home() }
     NewInstanceDialog { id: newDialog; onCreated: id => win.openInstance(id, "mod") }
 

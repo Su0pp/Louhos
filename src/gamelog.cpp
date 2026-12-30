@@ -101,6 +101,9 @@ void GameLog::append(QVector<Line> lines)
     m_lines += lines;
     endInsertRows();
     emit countChanged();
+    QStringList said;
+    for (const Line &l : std::as_const(lines)) said << l.text;
+    emit printed(said);
 }
 
 void GameLog::note(const QString &text, const QString &level) { append({ Line{ text, level } }); }
@@ -115,9 +118,11 @@ void GameLog::clear()
     emit countChanged();
 }
 
-void GameLog::copyAll() const
+QString GameLog::text() const
 {
     QString all;
     for (const Line &l : m_lines) all += l.text + u'\n';
-    QGuiApplication::clipboard()->setText(all);
+    return all;
 }
+
+void GameLog::copyAll() const { QGuiApplication::clipboard()->setText(text()); }

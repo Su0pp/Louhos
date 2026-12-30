@@ -6,6 +6,8 @@
 #include <QDesktopServices>
 #include <QDir>
 #include <QGuiApplication>
+#include <QJsonDocument>
+#include <QNetworkReply>
 #include <QQmlEngine>
 #include <QTimer>
 #include <csignal>
@@ -17,7 +19,7 @@ static const char ClientId[] = "70fbfa01-6e08-4e09-bda1-87feab3d8a0e";
 Core *Core::self = nullptr;
 
 Core::Core(QObject *parent)
-    : QObject(parent), m_versions(&m_net), m_loaders(&m_net), m_history(&m_instances), m_modCheck(&m_net, &m_instances), m_modSets(&m_instances), m_storage(&m_instances),
+    : QObject(parent), m_versions(&m_net), m_loaders(&m_net), m_history(&m_instances), m_modCheck(&m_net, &m_instances), m_packExport(&m_net, &m_instances), m_modSets(&m_instances), m_storage(&m_instances),
       m_content(&m_net, &m_instances), m_modrinth(&m_net, &m_instances, &m_content), m_worlds(&m_instances), m_packs(&m_net, &m_instances, &m_loaders, &m_versions, &m_worlds),
       m_accounts(&m_net, qEnvironmentVariable("LOUHOS_CLIENT_ID", QString::fromLatin1(ClientId)))
 {
@@ -30,6 +32,7 @@ Core::Core(QObject *parent)
     connect(&m_shots, &Shots::message, this, [this](const QString &t, bool e) { emit message(t, e, {}); });
     connect(&m_history, &History::message, this, [this](const QString &t, bool e) { emit message(t, e, {}); });
     connect(&m_history, &History::restored, this, [this](const QString &id) { if (id == m_content.instance()) m_content.refresh(); });
+    connect(&m_packExport, &PackExport::message, this, [this](const QString &t, bool e) { emit message(t, e, {}); });
     connect(&m_modSets, &ModSets::message, this, [this](const QString &t, bool e) { emit message(t, e, {}); });
     connect(&m_modSets, &ModSets::switched, this, [this](const QString &id) { if (id == m_content.instance()) m_content.refresh(); });
     connect(&m_storage, &Storage::message, this, [this](const QString &t, bool e) { emit message(t, e, {}); });
@@ -108,8 +111,116 @@ GameLog *Core::log(const QString &id)
     if (!l) {
         l = new GameLog(this);
         QQmlEngine::setObjectOwnership(l, QQmlEngine::CppOwnership);
+        connect(l, &GameLog::printed, this, [this, id](const QStringList &lines) {
+            const auto r = m_runs.find(id);
+            if (r == m_runs.end() || !r->process) return;
+            const QString before = r->place;
+            for (const QString &s : lines)
+                if (const QString p = Discord::place(s); !p.isEmpty()) r->place = p;
+            if (r->place != before) tellDiscord();
+        });
     }
     return l;
+}
+
+QVariantList Core::logFiles(const QString &id) const
+{
+    QVariantList out;
+    const Instance *i = m_instances.find(id);
+    if (!i) return out;
+    QFileInfoList all = QDir(i->gameDir() + QStringLiteral("/logs")).entryInfoList({ QStringLiteral("latest.log"), QStringLiteral("*.log.gz") }, QDir::Files);
+    all += QDir(i->gameDir() + QStringLiteral("/crash-reports")).entryInfoList({ QStringLiteral("*.txt") }, QDir::Files);
+    std::sort(all.begin(), all.end(), [](const QFileInfo &a, const QFileInfo &b) { return a.lastModified() > b.lastModified(); });
+    for (const QFileInfo &f : all.mid(0, 10))
+        out << QVariantMap{ { "name", f.path().endsWith(QLatin1String("crash-reports")) ? tr("Crash report") : f.fileName() == QLatin1String("latest.log") ? tr("Last log file") : tr("Log") },
+                            { "file", QDir(i->gameDir()).relativeFilePath(f.absoluteFilePath()) }, { "date", f.lastModified() } };
+    return out;
+}
+
+GameLog *Core::openLog(const QString &id, const QString &file)
+{
+    const Instance *i = m_instances.find(id);
+    const QString path = i ? Util::safeJoin(i->gameDir(), file) : QString();
+    if (path.isEmpty()) return log(id);
+    GameLog *&l = m_oldLogs[id]; // one at a time is enough
+    if (!l) {
+        l = new GameLog(this);
+        QQmlEngine::setObjectOwnership(l, QQmlEngine::CppOwnership);
+    }
+    l->clear();
+    QByteArray d;
+    if (path.endsWith(QLatin1String(".gz"))) d = Worlds::gunzip(path);
+    else if (QFile f(path); f.open(QIODevice::ReadOnly)) d = f.read(16 * 1024 * 1024);
+    if (d.isEmpty()) l->note(tr("%1 couldn't be read, or is empty.").arg(file), QStringLiteral("warn"));
+    l->feed(d);
+    l->finish();
+    return l;
+}
+
+void Core::openUrl(const QString &url) const { if (QUrl u(url); u.scheme() == QLatin1String("https")) QDesktopServices::openUrl(u); }
+
+// mclo.gs is where people helping with Minecraft expect a log. It hides addresses itself; the name in the
+// home folder's path is hidden here already.
+void Core::shareLog(GameLog *log)
+{
+    if (!log || m_sharedLog.value(QStringLiteral("busy")).toBool()) return;
+    QString text = log->text();
+    if (const QString home = QDir::homePath(); home.size() > 2) text.replace(home, QStringLiteral("/home/user"));
+    m_sharedLog = { { "busy", true } };
+    emit sharedLogChanged();
+    QNetworkRequest q = Util::request(QUrl(QStringLiteral("https://api.mclo.gs/1/log")));
+    q.setHeader(QNetworkRequest::ContentTypeHeader, QStringLiteral("application/json"));
+    QNetworkReply *r = m_net.post(q, QJsonDocument(QJsonObject{ { "content", text }, { "source", "Louhos" } }).toJson(QJsonDocument::Compact));
+    connect(r, &QNetworkReply::finished, this, [this, r] {
+        r->deleteLater();
+        const QJsonObject o = QJsonDocument::fromJson(r->readAll()).object();
+        const QUrl url(o.value(QLatin1String("url")).toString());
+        if (o.value(QLatin1String("success")).toBool() && url.scheme() == QLatin1String("https")) m_sharedLog = { { "url", url.toString() } };
+        else m_sharedLog = { { "error", o.value(QLatin1String("error")).toString(r->error() == QNetworkReply::NoError ? tr("mclo.gs sent something unreadable.") : tr("Couldn't reach mclo.gs: %1").arg(r->errorString())) } };
+        emit sharedLogChanged();
+    });
+}
+
+void Core::setDiscordOn(bool on) { m_settings.setValue(QStringLiteral("discord/on"), on); emit settingsChanged(); tellDiscord(); }
+void Core::setDiscordServer(bool on) { m_settings.setValue(QStringLiteral("discord/server"), on); emit settingsChanged(); tellDiscord(); }
+
+void Core::tellDiscord()
+{
+    // The one started last
+    QString id;
+    for (auto r = m_runs.cbegin(); r != m_runs.cend(); ++r)
+        if (r->process && (id.isEmpty() || r->started > m_runs.value(id).started)) id = r.key();
+    const Instance *i = m_instances.find(id);
+    if (!i || !discordOn()) { m_discord.clear(); return; }
+    const Run &run = m_runs[id];
+    Discord::Activity a;
+    const QString version = QStringLiteral("Minecraft ") + i->version + (i->loader.isEmpty() ? QString() : QStringLiteral(", ") + LoaderList::title(i->loader));
+    a.details = version;
+    a.imageText = version;
+    a.since = run.started;
+    a.pid = run.process->processId();
+    const QString host = run.place.section(u':', 1);
+    a.state = run.place == QLatin1String("single") ? tr("Playing alone") : run.place == QLatin1String("menu") ? tr("In the menus")
+            : discordServer() && !Discord::isAddress(host) ? tr("On %1").arg(host) : tr("On a server");
+    // A modpack goes by its public name and picture. What the player calls an instance stays here.
+    if (!i->pack.isEmpty()) {
+        if (m_packLooks.contains(i->pack)) {
+            if (const auto look = m_packLooks.value(i->pack); !look.first.isEmpty()) { a.details = look.first; a.image = look.second; }
+        } else {
+            const QString pack = i->pack;
+            m_packLooks.insert(pack, {});
+            QNetworkReply *r = m_net.get(Util::request(QUrl(QStringLiteral("https://api.modrinth.com/v2/project/") + pack)));
+            connect(r, &QNetworkReply::finished, this, [this, r, pack] {
+                r->deleteLater();
+                if (r->error() != QNetworkReply::NoError) { m_packLooks.remove(pack); return; } // another time
+                const QJsonObject o = QJsonDocument::fromJson(r->readAll()).object();
+                const QString icon = o.value(QLatin1String("icon_url")).toString();
+                m_packLooks.insert(pack, { o.value(QLatin1String("title")).toString(), icon.startsWith(QLatin1String("https://")) && icon.size() <= 256 ? icon : QString() });
+                tellDiscord();
+            });
+        }
+    }
+    m_discord.show(a);
 }
 
 void Core::copyText(const QString &t) const { QGuiApplication::clipboard()->setText(t); }
@@ -327,6 +438,7 @@ void Core::spawn(const QString &id, const Installed &in, const Accounts::Session
     m_instances.started(id);
     p->start(QIODevice::ReadOnly);
     QTimer::singleShot(60000, p, [this, id] { shown(id); }); // if it never says
+    tellDiscord();
     emit runningChanged();
 }
 
@@ -338,6 +450,7 @@ void Core::ended(const QString &id, int code, bool crashed)
     l->feed(r.process->readAll());
     l->finish();
     r.process->deleteLater();
+    tellDiscord();
     m_instances.addPlaytime(id, r.clock.elapsed() / 1000);
     m_instances.setState(id, QStringLiteral("idle"));
     const Instance *i = m_instances.find(id);

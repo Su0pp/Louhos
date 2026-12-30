@@ -38,6 +38,9 @@ QtObject {
     readonly property string forward:  g(0xF0054)
     readonly property string logText:  g(0xF09EE)
 
+    readonly property string clock:    g(0xF02DA)
+    readonly property string share:    g(0xF0497)
+    readonly property string export_:  g(0xF0207)
     readonly property string undo:     g(0xF054C)
 
     readonly property string clipboard: g(0xF014E)

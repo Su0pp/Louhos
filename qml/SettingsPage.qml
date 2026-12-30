@@ -40,6 +40,17 @@ Item {
                 }
             }
             SettingRow {
+                title: qsTr("Show it on Discord")
+                detail: qsTr("Your version or modpack, and how long you've been playing")
+                Switch_ { on: Core.discordOn; Accessible.name: qsTr("Show it on Discord"); onToggled: Core.discordOn = !Core.discordOn }
+            }
+            SettingRow {
+                visible: Core.discordOn
+                title: qsTr("Show which server")
+                detail: Core.discordServer ? qsTr("Your friends see the server's address. Bare IP addresses are never shown.") : qsTr("Says only that you're on a server.")
+                Switch_ { on: Core.discordServer; Accessible.name: qsTr("Show which server"); onToggled: Core.discordServer = !Core.discordServer }
+            }
+            SettingRow {
                 title: qsTr("Colours")
                 detail: Core.colourMode === "tokyonight" ? qsTr("Tokyo Night")
                       : ColorScheme.fromWallpaper ? qsTr("Tokyo Night, turned towards your wallpaper") : qsTr("No wallpaper was found, so this is Tokyo Night. It's read from NewShell or hyprpaper.")

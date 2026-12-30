@@ -1,9 +1,12 @@
 #include "core.h"
+#include "logview.h"
 #include "crash.h"
 #include "shared.h"
 #include "standin.h"
 #include <QBuffer>
 #include <QDirIterator>
+#include <QLocalServer>
+#include <QtEndian>
 #include <QPainter>
 #include <QSignalSpy>
 #include <QTemporaryDir>
@@ -203,6 +206,7 @@ private slots:
         qputenv("LOUHOS_DATA_DIR", m_dir.path().toUtf8() + "/data");
         qputenv("LOUHOS_TEST_SERVER", m_net.url().toUtf8());
         qputenv("LOUHOS_NO_KEYRING", "1");
+        qputenv("XDG_RUNTIME_DIR", (m_dir.path() + "/none").toUtf8()); // not to a real Discord
         QStandardPaths::setTestModeEnabled(true);
 
         const QByteArray sound = "ding";
@@ -1419,6 +1423,203 @@ private slots:
         m_core->modrinth()->addPerformance(id);
         QTRY_COMPARE(msg.size(), 2);
         QVERIFY(msg.last().at(1).toBool());
+    }
+
+    void exporting()
+    {
+        const QByteArray known = jar("known"), own = jar("own");
+        O f = m_net.add("cdn.modrinth.com/data/KN/versions/1/known%201.jar", known);
+        m_net.files["/cdn.modrinth.com/data/KN/versions/1/known 1.jar"] = known;
+        const QString id = m_core->instances()->create("To share", "26.3", "release", 0, "red", "fabric", "0.20.1"), game = m_core->instances()->find(id)->gameDir() + "/";
+        const QHash<QString, QByteArray> there{ { "mods/known 1.jar", known }, { "mods/own.jar", own }, { "mods/off.jar.disabled", jar("off") }, { "config/a/b.toml", "b" }, { "config/\u00e4.txt", "\u00e4" }, { "options.txt", "fov:1" },
+                                                { "saves/W/level.dat", "w" }, { "logs/latest.log", "secret" }, { "servers.dat.before-sharing", "x" }, { ".cache/x", "x" } };
+        for (auto it = there.begin(); it != there.end(); ++it) Util::writeFile(game + it.key(), it.value());
+        m_net.handlers["/api.modrinth.com/v2/version_files"] = [&, f](const QByteArray &, const QByteArray &b) {
+            const bool asked = QJsonDocument::fromJson(b).object().value("hashes").toArray().contains(StandIn::sha1(known));
+            const O file{ { "url", f.value("url") }, { "size", f.value("size") }, { "hashes", O{ { "sha1", f.value("sha1") }, { "sha512", "512" } } } };
+            return StandIn::Answer{ 200, asked ? StandIn::json({ { StandIn::sha1(known), O{ { "project_id", "KN" }, { "id", "1" }, { "files", A{ O{ { "url", "https://cdn.modrinth.com/else.jar" }, { "hashes", O{ { "sha1", "x" } } } }, file } } } } }) : QByteArray("{}") };
+        };
+        PackExport *e = m_core->packExport();
+        e->look(id);
+        QTRY_VERIFY(!e->busy());
+        QVERIFY(e->error().isEmpty());
+        QCOMPARE(e->linked(), 1);
+        QCOMPARE(e->loose(), QStringList{ "mods/own.jar" });
+        QStringList extras, on;
+        for (const QVariant &x : e->extras()) { extras << x.toMap().value("path").toString(); if (x.toMap().value("on").toBool()) on << extras.last(); }
+        QCOMPARE(extras, QStringList({ "config", "saves", "options.txt" }));
+        QCOMPARE(on, QStringList{ "config" });
+
+        const QString to = m_dir.path() + "/shared pack";
+        QSignalSpy done(e, &PackExport::done), msg(m_core, &Core::message), made(m_core->packs(), &Packs::created);
+        e->write(to, "My pack", "2.0", "Words", { "config", "../../../x" }, true);
+        QTRY_COMPARE(done.size(), 1);
+        const O index = QJsonDocument::fromJson(Util::readZip(to + ".mrpack", { "modrinth.index.json" }).value("modrinth.index.json")).object();
+        QCOMPARE(index.value("dependencies").toObject(), O({ { "minecraft", "26.3" }, { "fabric-loader", "0.20.1" } }));
+        QCOMPARE(index.value("versionId").toString() + index.value("summary").toString(), QString("2.0Words"));
+        QCOMPARE(index.value("files").toArray().size(), 1);
+        QCOMPARE(index.value("files").toArray().first().toObject().value("hashes").toObject().value("sha512").toString(), QString("512"));
+        // And back: the same, without what wasn't chosen
+        msg.clear();
+        m_core->packs()->installFile(to + ".mrpack");
+        QTRY_COMPARE(msg.size(), 1);
+        QCOMPARE(msg.first().first().toString(), QString("My pack is ready to play."));
+        const QString back = Util::path("instances/" + made.first().first().toString() + "/minecraft/");
+        QCOMPARE(tree(back), QStringList({ "config/a/b.toml", QString::fromUtf8("config/\u00e4.txt"), "mods/known 1.jar", "mods/own.jar" }));
+        // Somewhere it can't go
+        msg.clear();
+        e->write("/proc/nowhere/x.mrpack", "x", "", "", {}, false);
+        QTRY_COMPARE(msg.size(), 1);
+        QVERIFY(msg.first().at(1).toBool() && !e->writing());
+        m_net.handlers.remove("/api.modrinth.com/v2/version_files");
+    }
+
+    void dataPacks()
+    {
+        const QString id = "to-share", saves = m_core->instances()->find(id)->gameDir() + "/saves/";
+        const O f = m_net.add("cdn.modrinth.com/dp.zip", zip({ { "pack.mcmeta", "{}" } })), mod = m_net.add("cdn.modrinth.com/dp.jar", jar("dp"));
+        auto file = [](const O &f, const char *name, bool first) { return O{ { "url", f.value("url") }, { "filename", name }, { "primary", first }, { "size", f.value("size") }, { "hashes", O{ { "sha1", f.value("sha1") } } } }; };
+        QByteArray asked;
+        m_net.handlers["/api.modrinth.com/v2/project/DP/version"] = [&, f, mod](const QByteArray &h, const QByteArray &) {
+            asked = QByteArray::fromPercentEncoding(h.split('\n').first());
+            return StandIn::Answer{ 200, QJsonDocument(A{ O{ { "id", "DP1" }, { "project_id", "DP" }, { "version_type", "release" }, { "loaders", A{ "datapack", "fabric" } }, { "files", A{ file(mod, "dp.jar", true), file(f, "dp.zip", false) } } } }).toJson() };
+        };
+        m_net.files["/api.modrinth.com/v2/projects"] = QJsonDocument(A{ O{ { "id", "DP" }, { "title", "Pack" }, { "project_type", "mod" } } }).toJson();
+        Content *c = m_core->content();
+        c->setInstance(id);
+        c->setWorld("W");
+        c->setKind("datapack");
+        QSignalSpy msg(m_core, &Core::message);
+        for (const char *w : { "W", "Other" }) { // having it in one world says nothing about another
+            msg.clear();
+            c->setWorld(w);
+            m_core->modrinth()->open(id, "datapack");
+            m_core->modrinth()->install("DP");
+            QTRY_COMPARE(msg.size(), 1);
+            QVERIFY2(!msg.first().at(1).toBool(), qPrintable(msg.first().first().toString()));
+        }
+        QVERIFY2(asked.contains("loaders=[\"datapack\"]"), asked);
+        QCOMPARE(tree(saves), QStringList({ "Other/datapacks/dp.zip", "W/datapacks/dp.zip", "W/level.dat" }));
+        QTRY_COMPARE(c->count(), 1);
+        QVERIFY(!Content::installedProjects(id).contains("DP") && Content::installedProjects(id, "W").contains("DP"));
+        c->setEnabled("dp.zip", false);
+        QVERIFY(QFileInfo::exists(saves + "Other/datapacks/dp.zip.disabled"));
+        c->setWorld("../../x");
+        QCOMPARE(c->world(), QString("Other"));
+        c->setKind("mod");
+        m_net.handlers.remove("/api.modrinth.com/v2/project/DP/version");
+    }
+
+    void logTools()
+    {
+        GameLog l;
+        LogView v;
+        v.setLog(&l);
+        l.feed("[1] [main/INFO]: Hello there\n[1] [main/WARN]: careful there\n[1] [main/ERROR]: broken\n\tat a.b.C\n");
+        QCOMPARE(v.count(), 4);
+        v.setLevel("error");
+        QCOMPARE(v.count(), 2);
+        v.setLevel("warn");
+        QCOMPARE(v.count(), 3);
+        v.setWords("THERE care");
+        QCOMPARE(v.count(), 1);
+        l.feed("[1] [main/ERROR]: careless there\n");
+        QCOMPARE(v.count(), 2);
+
+        // On disk
+        const QString id = "to-share", game = m_core->instances()->find(id)->gameDir();
+        Util::writeFile(game + "/logs/2026-01-01-1.log.gz", gz("[1] [main/INFO]: from before\n"));
+        QCOMPARE(m_core->logFiles(id).size(), 2);
+        GameLog *old = m_core->openLog(id, "logs/2026-01-01-1.log.gz");
+        QCOMPARE(old->text(), QString("[1] [main/INFO]: from before\n"));
+        QCOMPARE(m_core->openLog(id, "../../../../etc/passwd"), m_core->log(id));
+
+        // Shared
+        old->note("in " + QDir::homePath() + "/x");
+        QByteArray sent;
+        m_net.handlers["/api.mclo.gs/1/log"] = [&](const QByteArray &, const QByteArray &b) { sent = b; return StandIn::Answer{ 200, StandIn::json({ { "success", true }, { "id", "abc" }, { "url", "https://mclo.gs/abc" } }) }; };
+        m_core->shareLog(old);
+        QTRY_COMPARE(m_core->sharedLog().value("url").toString(), QString("https://mclo.gs/abc"));
+        const QString text = QJsonDocument::fromJson(sent).object().value("content").toString();
+        QVERIFY(text.contains("from before") && text.contains("in /home/user/x") && !text.contains(QDir::homePath()));
+        m_net.handlers["/api.mclo.gs/1/log"] = [&](const QByteArray &, const QByteArray &) { return StandIn::Answer{ 200, StandIn::json({ { "success", false }, { "error", "Too long" } }) }; };
+        m_core->shareLog(old);
+        QTRY_COMPARE(m_core->sharedLog().value("error").toString(), QString("Too long"));
+        m_net.handlers.remove("/api.mclo.gs/1/log");
+    }
+
+    void discord()
+    {
+        QCOMPARE(Discord::place("[12:00:00] [Render thread/INFO]: Connecting to play.example.net, 25565"), QString("multi:play.example.net"));
+        QCOMPARE(Discord::place("[12:00:00] [Render thread/INFO] [net.minecraft.x/]: Connecting to play.example.net., 25565"), QString("multi:play.example.net."));
+        QCOMPARE(Discord::place("[12:00:00] [Server thread/INFO]: Starting integrated minecraft server version 26.3"), QString("single"));
+        QVERIFY(Discord::place("[12:00:00] [Render thread/INFO]: [System] [CHAT] <x> hi]: Connecting to evil.example.net, 1").isEmpty());
+        QVERIFY(Discord::place("Connecting to a.b, 1").isEmpty());
+        for (const char *h : { "192.168.1.4", "localhost", "::1", "pc.local", "10.0.0.1." }) QVERIFY2(Discord::isAddress(h), h);
+        QVERIFY(!Discord::isAddress("play.example.net"));
+
+        // Two programs: one as itself, one in a Flatpak
+        const QString run = m_dir.path() + "/run";
+        qputenv("XDG_RUNTIME_DIR", run.toUtf8());
+        QDir().mkpath(run + "/app/com.example.App");
+        struct Fake { QLocalServer server; QByteArray rest; QList<O> said; QLocalSocket *s = nullptr; } fakes[2];
+        int n = 0;
+        for (Fake &f : fakes) {
+            QVERIFY(f.server.listen(run + (n++ ? "/app/com.example.App/discord-ipc-1" : "/discord-ipc-0")));
+            connect(&f.server, &QLocalServer::newConnection, &f.server, [&f] {
+                f.s = f.server.nextPendingConnection();
+                connect(f.s, &QLocalSocket::readyRead, &f.server, [&f] {
+                    f.rest += f.s->readAll();
+                    while (f.rest.size() >= 8) {
+                        const int op = qFromLittleEndian<qint32>(f.rest.constData()), size = qFromLittleEndian<qint32>(f.rest.constData() + 4);
+                        if (f.rest.size() < 8 + size) return;
+                        const O o = QJsonDocument::fromJson(f.rest.mid(8, size)).object();
+                        f.rest.remove(0, 8 + size);
+                        f.said << o;
+                        if (op == 0) f.s->write(Discord::frame(1, { { "cmd", "DISPATCH" }, { "evt", "READY" } }));
+                    }
+                });
+            });
+        }
+        auto now = [&](int i) { return fakes[i].said.last().value("args").toObject().value("activity").toObject(); };
+        const QString id = "to-share", game = m_core->instances()->find(id)->gameDir();
+        Util::writeFile(game + "/slow", "");
+        m_core->play(id);
+        waitFor(id, "running");
+        QTRY_COMPARE(fakes[0].said.size(), 2);
+        QTRY_COMPARE(fakes[1].said.size(), 2);
+        QCOMPARE(fakes[0].said.first().value("client_id").toString(), QString("1587912485996855521"));
+        QCOMPARE(now(1).value("details").toString(), QString("Minecraft 26.3, Fabric"));
+        QCOMPARE(now(1).value("state").toString(), QString("In the menus"));
+        QVERIFY(qAbs(now(0).value("timestamps").toObject().value("start").toInteger() - QDateTime::currentSecsSinceEpoch()) < 10);
+        m_core->log(id)->feed("[1] [Render thread/INFO]: Connecting to play.example.net, 25565\n");
+        QTRY_COMPARE(now(0).value("state").toString(), QString("On a server"));
+        m_core->setDiscordServer(true);
+        QTRY_COMPARE(now(0).value("state").toString(), QString("On play.example.net"));
+        m_core->log(id)->feed("[1] [Render thread/INFO]: Connecting to 84.12.3.4, 25565\n");
+        QTRY_COMPARE(now(0).value("state").toString(), QString("On a server"));
+        for (const O &o : std::as_const(fakes[0].said)) QVERIFY(!QJsonDocument(o).toJson().contains("84.12") && !QJsonDocument(o).toJson().contains("To share"));
+        // A modpack: its name and picture
+        m_net.files["/api.modrinth.com/v2/project/PK"] = StandIn::json({ { "title", "Big Pack" }, { "icon_url", "https://cdn.modrinth.com/p.webp" } });
+        Instance i = *m_core->instances()->find(id);
+        i.pack = "PK";
+        m_core->instances()->set(i);
+        m_core->log(id)->feed("[1] [Server thread/INFO]: Starting integrated minecraft server version 26.3\n");
+        QTRY_COMPARE(now(1).value("details").toString(), QString("Big Pack"));
+        QCOMPARE(now(1).value("state").toString(), QString("Playing alone"));
+        QCOMPARE(now(1).value("assets").toObject().value("large_image").toString(), QString("https://cdn.modrinth.com/p.webp"));
+        QFile::remove(game + "/slow");
+        m_core->stop(id);
+        waitFor(id, "idle");
+        QTRY_VERIFY(!fakes[1].said.last().value("args").toObject().contains("activity")); // gone again
+        QTRY_COMPARE(fakes[0].s->state(), QLocalSocket::UnconnectedState);
+        const int before = int(fakes[0].said.size());
+        m_core->setDiscordOn(false);
+        playToEnd(id);
+        QTest::qWait(100);
+        QCOMPARE(fakes[0].said.size(), before);
+        m_core->setDiscordOn(true);
+        qputenv("XDG_RUNTIME_DIR", (m_dir.path() + "/none").toUtf8());
     }
 
     // What's left has to be enough for withoutNetwork, right after this

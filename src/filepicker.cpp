@@ -25,6 +25,23 @@ void FilePicker::open(const QString &title, bool folder, const QString &filterNa
     qDBusRegisterMetaType<QList<PickRule>>();
     qDBusRegisterMetaType<PickFilter>();
     qDBusRegisterMetaType<QList<PickFilter>>();
+    QVariantMap options;
+    if (folder) options.insert(QStringLiteral("directory"), true);
+    if (!globs.isEmpty()) {
+        PickFilter f{ filterName, {} };
+        for (const QString &g : globs) f.rules << PickRule{ 0, g };
+        options.insert(QStringLiteral("filters"), QVariant::fromValue(QList<PickFilter>{ f }));
+    }
+    ask("OpenFile", title, options, then, unavailable);
+}
+
+void FilePicker::save(const QString &title, const QString &name, const std::function<void(const QString &)> &then, const std::function<void()> &unavailable)
+{
+    ask("SaveFile", title, { { "current_name", name } }, then, unavailable);
+}
+
+void FilePicker::ask(const char *method, const QString &title, QVariantMap options, const std::function<void(const QString &)> &then, const std::function<void()> &unavailable)
+{
     QDBusConnection bus = QDBusConnection::sessionBus();
     if (!bus.isConnected()) { unavailable(); return; }
 
@@ -35,15 +52,10 @@ void FilePicker::open(const QString &title, bool folder, const QString &filterNa
     const QString service = QStringLiteral("org.freedesktop.portal.Desktop");
     bus.connect(service, QStringLiteral("/org/freedesktop/portal/desktop/request/%1/%2").arg(me, token),
                 QStringLiteral("org.freedesktop.portal.Request"), QStringLiteral("Response"), p, SLOT(response(uint, QVariantMap)));
-    QVariantMap options{ { "handle_token", token }, { "modal", true } };
-    if (folder) options.insert(QStringLiteral("directory"), true);
-    if (!globs.isEmpty()) {
-        PickFilter f{ filterName, {} };
-        for (const QString &g : globs) f.rules << PickRule{ 0, g };
-        options.insert(QStringLiteral("filters"), QVariant::fromValue(QList<PickFilter>{ f }));
-    }
+    options.insert(QStringLiteral("handle_token"), token);
+    options.insert(QStringLiteral("modal"), true);
     QDBusMessage m = QDBusMessage::createMethodCall(service, QStringLiteral("/org/freedesktop/portal/desktop"),
-                                                    QStringLiteral("org.freedesktop.portal.FileChooser"), QStringLiteral("OpenFile"));
+                                                    QStringLiteral("org.freedesktop.portal.FileChooser"), QLatin1String(method));
     m << QString() << title << options;
     auto *w = new QDBusPendingCallWatcher(bus.asyncCall(m), p);
     connect(w, &QDBusPendingCallWatcher::finished, p, [p, w, unavailable] {
