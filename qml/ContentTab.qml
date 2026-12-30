@@ -8,13 +8,32 @@ Item {
     property var game: ({})
     signal browse(string kind)
     signal loaderWanted
+    signal packWanted
+    property var newerPack: ({})
+    readonly property string instanceId: game.instanceId || ""
+    function look() { newerPack = Core.packs.newer(instanceId); Core.packs.check(instanceId) }
+    onInstanceIdChanged: look()
+    Connections { target: Core.packs; function onNewerChanged(id) { if (id === root.instanceId) root.newerPack = Core.packs.newer(id) } }
     readonly property var content: Core.content
     readonly property bool mods: content.kind === "mod"
     readonly property bool needsLoader: mods && !game.loader
     readonly property string what: mods ? qsTr("mods") : content.kind === "shader" ? qsTr("shaders") : qsTr("resource packs")
 
     Rectangle {
+        id: pack
+        visible: root.mods && !!root.newerPack.id
+        width: parent.width
+        height: visible ? 56 : 0
+        radius: Theme.radiusLgx
+        color: Theme.secondaryContainer
+        Text { x: 20; anchors.verticalCenter: parent.verticalCenter; text: Icons.box; font.family: Theme.iconFont; font.pixelSize: 20; color: Theme.secondary }
+        Label { anchors { left: parent.left; leftMargin: 54; right: go.left; rightMargin: 10; verticalCenter: parent.verticalCenter } elide: Text.ElideRight; text: qsTr("Version %1 of this modpack is out").arg(root.newerPack.name || ""); font.pixelSize: 14; font.weight: Font.Medium }
+        M3Button { id: go; enabled: root.game.state_ === "idle"; anchors { right: parent.right; rightMargin: 8; verticalCenter: parent.verticalCenter } text: qsTr("Update modpack"); onClicked: root.packWanted() }
+    }
+    Rectangle {
         id: banner
+        anchors.top: pack.bottom
+        anchors.topMargin: pack.visible ? 8 : 0
         visible: root.content.updates > 0 || Core.modrinth.updating
         width: parent.width
         height: visible ? 56 : 0
@@ -114,29 +133,5 @@ Item {
         }
     }
 
-    // M3 extended floating action button
-    Rectangle {
-        visible: !root.needsLoader
-        anchors { right: parent.right; bottom: parent.bottom; bottomMargin: 22 }
-        width: label.width + 48; height: 56
-        radius: area.pressed ? 28 : Theme.radiusLg
-        color: Theme.primaryContainer
-        activeFocusOnTab: true
-        border.width: activeFocus ? 2 : 0
-        border.color: Theme.primary
-        Keys.onReturnPressed: root.browse(root.content.kind)
-        Keys.onSpacePressed: root.browse(root.content.kind)
-        Accessible.role: Accessible.Button
-        Accessible.name: qsTr("Add %1").arg(root.what)
-        Behavior on radius { NumberAnimation { duration: Theme.durFastSpatial; easing.type: Easing.BezierSpline; easing.bezierCurve: Theme.curveFastSpatial } }
-        Rectangle { anchors.fill: parent; radius: parent.radius; color: Theme.primaryContainerText; opacity: area.containsMouse ? Theme.hoverOpacity : 0 }
-        Row {
-            id: label
-            anchors.centerIn: parent
-            spacing: 10
-            Text { anchors.verticalCenter: parent.verticalCenter; text: Icons.plus; font.family: Theme.iconFont; font.pixelSize: 22; color: Theme.primaryContainerText }
-            Label { anchors.verticalCenter: parent.verticalCenter; text: qsTr("Add %1").arg(root.what); font.pixelSize: Theme.textLg; font.weight: Font.Medium; color: Theme.primaryContainerText }
-        }
-        MouseArea { id: area; anchors.fill: parent; hoverEnabled: true; cursorShape: Qt.PointingHandCursor; onClicked: root.browse(root.content.kind) }
-    }
+    AddButton { visible: !root.needsLoader; text: qsTr("Add %1").arg(root.what); onClicked: root.browse(root.content.kind) }
 }

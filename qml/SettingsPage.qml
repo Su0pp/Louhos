@@ -10,7 +10,7 @@ Item {
             first: true
             title: qsTr("Memory for each game")
             detail: qsTr("%1 of the %2 in this computer. An instance can have its own amount.").arg(Format.memory(Core.defaultMemoryMb)).arg(Format.memory(Math.round(Core.systemMemoryMb / 1024) * 1024))
-            MemorySlider { amount: Core.defaultMemoryMb; onMoved: Core.defaultMemoryMb = value }
+            MemoryField { amount: Core.defaultMemoryMb; onSaved: mb => Core.defaultMemoryMb = mb }
         }
         SettingRow {
             title: qsTr("Games and files")

@@ -7,12 +7,16 @@ Item {
     property int art: 0
     property string colour: "blue"
     property bool busy: false
+    property string picture // shown instead, when there is one
+    readonly property bool pictured: photo.status === Image.Ready
     readonly property color accent: Icons.colour(colour)
     implicitWidth: 72
     implicitHeight: 72
 
+    RoundedImage { id: photo; anchors.fill: parent; anchors.margins: root.width * 0.03; path: root.picture }
     Canvas {
         id: shape
+        visible: !root.pictured
         anchors.fill: parent
         antialiasing: true
         property color fill: Qt.tint(Theme.surfaceContainerHigh, Theme.alpha(root.accent, 0.26))
@@ -31,7 +35,7 @@ Item {
             c.fill()
         }
         NumberAnimation on rotation {
-            running: root.busy && root.visible
+            running: root.busy && root.visible && !root.pictured
             from: 0; to: 360; duration: 9000; loops: Animation.Infinite
             onRunningChanged: if (!running) settle.restart()
         }
@@ -42,6 +46,7 @@ Item {
         }
     }
     Text {
+        visible: !root.pictured
         anchors.centerIn: parent
         text: Icons.art[root.art] || Icons.art[0]
         font.family: Theme.iconFont

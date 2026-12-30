@@ -1,5 +1,7 @@
 #include "core.h"
+#include "crash.h"
 #include "standin.h"
+#include <QBuffer>
 #include <QDirIterator>
 #include <QSignalSpy>
 #include <QTemporaryDir>
@@ -31,6 +33,50 @@ static QByteArray zip(const QHash<QString, QByteArray> &files)
     archive_write_close(a);
     archive_write_free(a);
     return out.left(qsizetype(used));
+}
+
+// level.dat the way Minecraft writes it: gzipped NBT
+struct NbtOut {
+    QByteArray d;
+    void n(qint64 v, int bytes) { for (int i = bytes - 1; i >= 0; --i) d += char(v >> (8 * i)); }
+    void s(const QByteArray &t) { n(t.size(), 2); d += t; }
+    void head(int type, const QByteArray &name) { n(type, 1); s(name); }
+    void text(const QByteArray &k, const QByteArray &v) { head(8, k); s(v); }
+    void number(const QByteArray &k, qint64 v, int type) { head(type, k); n(v, type == 1 ? 1 : type == 3 ? 4 : 8); }
+};
+static QByteArray gz(const QByteArray &in)
+{
+    QByteArray out(1 << 16, 0);
+    size_t used = 0;
+    archive *a = archive_write_new();
+    archive_write_add_filter_gzip(a);
+    archive_write_set_format_raw(a);
+    archive_write_open_memory(a, out.data(), size_t(out.size()), &used);
+    archive_entry *e = archive_entry_new();
+    archive_entry_set_filetype(e, AE_IFREG);
+    archive_write_header(a, e);
+    archive_write_data(a, in.constData(), size_t(in.size()));
+    archive_entry_free(e);
+    archive_write_close(a);
+    archive_write_free(a);
+    return out.left(qsizetype(used));
+}
+static QByteArray level(const QByteArray &name, bool modern)
+{
+    NbtOut o;
+    o.head(10, "");
+    o.head(10, "Data");
+    o.text("LevelName", name);
+    o.number("LastPlayed", 1700000000000, 4);
+    o.number("GameType", 0, 3);
+    o.head(9, "ServerBrands"); o.n(8, 1); o.n(1, 4); o.s("vanilla");
+    o.head(11, "singleplayer_uuid"); o.n(4, 4); o.n(1, 8); o.n(2, 8);
+    if (modern) { o.head(10, "difficulty_settings"); o.text("difficulty", "hard"); o.number("hardcore", 0, 1); o.n(0, 1); }
+    else { o.number("Difficulty", 1, 1); o.number("hardcore", 0, 1); }
+    o.head(10, "Version"); o.text("Name", modern ? "26.3" : "1.12.2"); o.n(0, 1);
+    o.n(0, 1);
+    o.n(0, 1);
+    return gz(o.d);
 }
 
 class Tst : public QObject
@@ -590,6 +636,226 @@ private slots:
         QCOMPARE(again.count(), before);
     }
 
+    void modpackUpdate()
+    {
+        const QString id = "pack-title";
+        const QString game = m_core->instances()->find(id)->gameDir() + "/";
+        auto cdn = [this](const QString &project, const QString &name, const QByteArray &data) {
+            const O f = m_net.add("cdn.modrinth.com/data/" + project + "/versions/x/" + name, data);
+            return O{ { "path", "mods/" + name }, { "hashes", O{ { "sha1", f.value("sha1") } } }, { "downloads", A{ f.value("url") } }, { "fileSize", f.value("size") } };
+        };
+        auto pack = [this](const QString &ver, const A &files, QHash<QString, QByteArray> over) {
+            over.insert("modrinth.index.json", StandIn::json({ { "formatVersion", 1 }, { "dependencies", O{ { "minecraft", "26.3" }, { "fabric-loader", "0.20.1" } } }, { "files", files } }));
+            const O f = m_net.add("cdn.modrinth.com/" + ver + ".mrpack", zip(over));
+            return O{ { "id", ver }, { "version_number", ver + ".0" }, { "version_type", "release" }, { "date_published", "2026-0" + ver.right(1) },
+                      { "files", A{ O{ { "url", f.value("url") }, { "primary", true }, { "size", f.value("size") }, { "hashes", O{ { "sha1", f.value("sha1") } } } } } } };
+        };
+        const O same = cdn("SAME", "same.jar", "same"), gone = cdn("GONE", "gone.jar", "gone"), a1 = cdn("AAA", "a-1.jar", "a one"), a2 = cdn("AAA", "a-2.jar", "a two"),
+                b1 = cdn("BBB", "b-1.jar", "b one"), b3 = cdn("BBB", "b-3.jar", "b three"), extra = cdn("NEW", "new.jar", "new");
+        const O v1 = pack("V1", { same, gone, a1, b1 }, { { "overrides/config/pack.txt", "old" }, { "overrides/config/mine.txt", "old" }, { "overrides/config/dropped.txt", "x" }, { "overrides/config/deleted.txt", "1" } });
+        const O v2 = pack("V2", { same, a2, b3, extra }, { { "overrides/config/pack.txt", "new" }, { "overrides/config/mine.txt", "new" }, { "overrides/config/deleted.txt", "2" }, { "overrides/config/fresh.txt", "f" } });
+        m_net.files["/api.modrinth.com/v2/project/PROJ/version"] = QJsonDocument(A{ v2, v1 }).toJson();
+        m_net.files["/api.modrinth.com/v2/versions"] = QJsonDocument(A{ v2, v1 }).toJson();
+
+        // The instance as V1 left it, and then lived in
+        QDir(game + "mods").removeRecursively();
+        QDir(game + "config").removeRecursively();
+        Util::writeFile(game + "mods/same.jar", "same");
+        Util::writeFile(game + "mods/gone.jar", "gone");
+        Util::writeFile(game + "mods/a-1.jar.disabled", "a one");  // switched off
+        Util::writeFile(game + "mods/b-2.jar", "b two");           // updated by hand
+        Util::writeFile(game + "mods/own.jar", "own");             // added by hand
+        Util::writeFile(game + "config/pack.txt", "old");
+        Util::writeFile(game + "config/mine.txt", "changed");
+        Util::writeFile(game + "config/dropped.txt", "x");
+        Util::writeFile(game + "saves/W/level.dat", level("W", true));
+        Content::addToIndex(id, { { "mods/a-1.jar", O{ { "project", "AAA" } } }, { "mods/b-2.jar", O{ { "project", "BBB" } } } });
+
+        Packs *p = m_core->packs();
+        QSignalSpy newer(p, &Packs::newerChanged), msg(m_core, &Core::message);
+        p->check(id);
+        QTRY_COMPARE(newer.size(), 1);
+        QCOMPARE(p->newer(id).value("name").toString(), QString("V2.0"));
+
+        // A download that fails changes nothing
+        const QStringList before = tree(game);
+        const QByteArray keep = m_net.files.take("/cdn.modrinth.com/data/NEW/versions/x/new.jar");
+        p->update(id, "V2");
+        QTRY_COMPARE_WITH_TIMEOUT(msg.size(), 1, 10000);
+        QVERIFY(msg.first().at(1).toBool());
+        QCOMPARE(tree(game), before);
+        QCOMPARE(m_core->instances()->find(id)->packVersion, QString("V1"));
+        m_net.files["/cdn.modrinth.com/data/NEW/versions/x/new.jar"] = keep;
+
+        msg.clear();
+        p->update(id, "V2");
+        QTRY_COMPARE_WITH_TIMEOUT(msg.size(), 1, 10000);
+        QCOMPARE(msg.first().first().toString(), QString("Pack Title is updated. A settings file you had changed was kept."));
+        QCOMPARE(tree(game + "mods"), QStringList({ "a-2.jar.disabled", "b-3.jar", "new.jar", "own.jar", "same.jar" }));
+        QCOMPARE(tree(game + "config"), QStringList({ "fresh.txt", "mine.txt", "pack.txt" }));
+        auto read = [&](const QString &f) { QFile x(game + f); return x.open(QIODevice::ReadOnly) ? x.readAll() : QByteArray(); };
+        QCOMPARE(read("config/pack.txt") + read("config/mine.txt"), QByteArray("newchanged"));
+        QCOMPARE(m_core->instances()->find(id)->packVersion, QString("V2"));
+        QVERIFY(p->newer(id).isEmpty());
+        QVERIFY(QDir(Util::path("instances/" + id)).entryList({ ".staging*" }, QDir::AllEntries | QDir::Hidden).isEmpty());
+        QCOMPARE(tree(Util::path("instances/" + id + "/backups/W")).size(), 2); // before each try
+    }
+
+    void pictures()
+    {
+        InstanceStore *s = m_core->instances();
+        QImage img(900, 600, QImage::Format_ARGB32);
+        img.fill(Qt::red);
+        QByteArray png;
+        QBuffer b(&png);
+        img.save(&b, "PNG");
+        m_net.files["/cdn.modrinth.com/icon.png"] = png;
+        m_net.files["/api.modrinth.com/v2/projects"] = QJsonDocument(A{ O{ { "id", "PROJ" }, { "icon_url", "https://cdn.modrinth.com/icon.png" } } }).toJson();
+        QVERIFY(s->get("pack-title").value("picture").toString().isEmpty());
+        m_core->packs()->fetchPictures(); // one installed before pictures were kept
+        QTRY_VERIFY(!s->get("pack-title").value("picture").toString().isEmpty());
+        QCOMPARE(QImage(s->get("pack-title").value("picture").toString()).size(), QSize(512, 341));
+        const QString old = s->get("pack-title").value("picture").toString();
+        QVERIFY(!s->setPicture("pack-title", "not a picture"));
+        QVERIFY(QFileInfo::exists(old));
+        // Back to a glyph, and it stays that way
+        s->update("pack-title", { { "picture", "" }, { "iconIndex", 3 } });
+        QVERIFY(!QFileInfo::exists(old));
+        InstanceStore again;
+        QVERIFY(again.find("pack-title")->pictureSet && again.find("pack-title")->picture.isEmpty());
+    }
+
+    void worlds()
+    {
+        const QString id = m_core->instances()->create("Worlds", "26.3", "release", 0, "blue"), game = m_core->instances()->find(id)->gameDir();
+        const QString dir = game + QString::fromUtf8("/saves/Äänekoski"), backups = Util::path("instances/" + id + QString::fromUtf8("/backups/Äänekoski"));
+        Util::writeFile(dir + "/level.dat", level("My World", true));
+        Util::writeFile(dir + "/dimensions/minecraft/overworld/region/r.0.0.mca", QByteArray(300000, 'r'));
+        Util::writeFile(dir + "/session.lock", "x");
+        Util::writeFile(game + "/saves/Old/level.dat", level("Old one", false));
+        Util::writeFile(game + "/saves/Broken/level.dat", "nonsense");
+        Util::writeFile(game + "/saves/notaworld/x.txt", "x");
+        QCOMPARE(Worlds::read(dir).mode, QString("Survival, hard"));
+        QCOMPARE(Worlds::read(dir).version, QString("26.3"));
+        QCOMPARE(Worlds::read(game + "/saves/Old").mode, QString("Survival, easy"));
+        QCOMPARE(Worlds::read(game + "/saves/Broken").name, QString("Broken"));
+        bool ok = true;
+        for (const QByteArray &bad : { QByteArray(), QByteArray("\x0a"), QByteArray("\x0a\x00\x00\x09\x00\x00\x01\x7f\xff\xff\xff", 11), QByteArray(5000, '\x0a') }) { Worlds::readNbt(bad, &ok); QVERIFY(!ok); }
+
+        Worlds *w = m_core->worlds();
+        w->setInstance(id);
+        QTRY_COMPARE(w->count(), 3);
+        QVERIFY(w->canOpen());
+        QSignalSpy msg(m_core, &Core::message);
+        const QString folder = QString::fromUtf8("Äänekoski");
+        w->backup(folder);
+        QCOMPARE(m_core->instances()->get(id).value("state_").toString(), QString("preparing"));
+        QTRY_COMPARE(msg.size(), 1);
+        QCOMPARE(msg.first().first().toString(), QString("My World is backed up."));
+        QCOMPARE(w->backups(folder).size(), 1);
+        QCOMPARE(tree(backups).size(), 1);
+
+        // Changed, then put back as it was. What it was meanwhile is in the Trash.
+        Util::writeFile(dir + "/dimensions/minecraft/overworld/region/r.0.0.mca", "ruined");
+        Util::writeFile(dir + "/new.txt", "x");
+        msg.clear();
+        w->restore(folder, w->backups(folder).first().toMap().value("file").toString());
+        QTRY_COMPARE(msg.size(), 1);
+        QVERIFY2(!msg.first().at(1).toBool(), qPrintable(msg.first().first().toString()));
+        QCOMPARE(tree(dir), QStringList({ "dimensions/minecraft/overworld/region/r.0.0.mca", "level.dat" }));
+        QCOMPARE(QFileInfo(dir + "/dimensions/minecraft/overworld/region/r.0.0.mca").size(), 300000);
+        QVERIFY(QFileInfo::exists(m_dir.path() + "/.qttest/share/Trash/files/" + folder + "/new.txt"));
+
+        // A damaged backup leaves the world alone
+        Util::writeFile(backups + "/2020-01-01_00-00-00.zip", "not a zip");
+        msg.clear();
+        w->restore(folder, "2020-01-01_00-00-00.zip");
+        QTRY_COMPARE(msg.size(), 1);
+        QVERIFY(msg.first().at(1).toBool());
+        QVERIFY(QFileInfo::exists(dir + "/level.dat"));
+        QCOMPARE(QDir(game + "/saves").entryList({ ".louhos*" }, QDir::AllEntries | QDir::Hidden).size(), 0);
+
+        // Automatic ones after playing: the played world only, and just the newest two are kept
+        m_core->instances()->update(id, { { "backupKeep", 2 } });
+        for (int n = 1; n < 5; ++n) Util::writeFile(backups + QStringLiteral("/2021-01-0%1_00-00-00_auto.zip").arg(n), "x");
+        QFile lv(dir + "/level.dat");
+        QVERIFY(lv.open(QIODevice::ReadWrite));
+        lv.setFileTime(QDateTime::currentDateTime().addSecs(3600), QFileDevice::FileModificationTime); // as if the game saved it
+        lv.close();
+        m_core->play(id, folder);
+        QTRY_VERIFY(QDir(backups).entryList({ "2021*_auto.zip" }).size() == 1);
+        QTRY_COMPARE(m_core->running(), 0);
+        waitFor(id, "idle");
+        const QStringList left = QDir(backups).entryList({ "*_auto.zip" });
+        QCOMPARE(left.size(), 2);
+        QCOMPARE(left.first(), QString("2021-01-04_00-00-00_auto.zip"));
+        QVERIFY(!QFileInfo::exists(Util::path("instances/" + id + "/backups/Old")));
+
+        // Changing version with a backup first
+        m_core->change(id, { { "version", "1.5.2" } }, true);
+        QCOMPARE(m_core->instances()->get(id).value("version").toString(), QString("26.3")); // not before that's done
+        QTRY_COMPARE(m_core->instances()->get(id).value("version").toString(), QString("1.5.2"));
+        QCOMPARE(w->backups(folder).first().toMap().value("kind").toString(), QString("Before changing to 1.5.2"));
+        QVERIFY(!w->canOpen());
+
+        // Adding: a zip with the world in a folder, and one with it at the top
+        const QString z1 = m_dir.path() + "/dl.zip", z2 = m_dir.path() + "/Top.zip";
+        Util::writeFile(z1, zip({ { "readme.txt", "x" }, { "Castle/level.dat", level("Castle", true) }, { "Castle/data/x.dat", "x" } }));
+        Util::writeFile(z2, zip({ { "level.dat", level("Top", true) }, { "sub/level.dat", "no" } }));
+        msg.clear();
+        w->add({ QUrl::fromLocalFile(z1), QUrl::fromLocalFile(z2) });
+        QTRY_COMPARE(msg.size(), 1);
+        QVERIFY2(!msg.first().at(1).toBool(), qPrintable(msg.first().first().toString()));
+        QCOMPARE(tree(game + "/saves/Castle"), QStringList({ "data/x.dat", "level.dat" }));
+        QCOMPARE(tree(game + "/saves/Top"), QStringList({ "level.dat", "sub/level.dat" }));
+
+        w->trash("Old");
+        QVERIFY(!QFileInfo::exists(game + "/saves/Old"));
+        // Backups outlive their world
+        w->trash(folder);
+        auto gone = [w, folder] { for (int n = 0; n < w->rowCount(); ++n) if (w->data(w->index(n), Qt::UserRole).toString() == folder) return w->data(w->index(n), Qt::UserRole + 8).toBool(); return false; };
+        QTRY_VERIFY(gone());
+    }
+
+    void quickPlay()
+    {
+        const O v{ { "id", "x" }, { "mainClass", "M" }, { "arguments", O{ { "jvm", A{} }, { "game", A{ O{ { "rules", A{ O{ { "action", "allow" }, { "features", O{ { "is_quick_play_singleplayer", true } } } } } },
+                   { "value", A{ "--quickPlaySingleplayer", "${quickPlaySingleplayer}" } } } } } } } };
+        McVersion::Launch l;
+        QVERIFY(!McVersion::arguments(v, l).contains("--quickPlaySingleplayer"));
+        l.world = "My ${auth_uuid} world";
+        QCOMPARE(McVersion::arguments(v, l).last(), QString("My ${auth_uuid} world"));
+    }
+
+    void crashes_data()
+    {
+        QTest::addColumn<QString>("log");
+        QTest::addColumn<QString>("title");
+        QTest::addColumn<QString>("action");
+        QTest::newRow("fabric missing") << "\t - Mod 'Mod Menu' (modmenu) 11.0 requires any version of fabric-api, which is missing!" << "fabric-api is missing" << "search:fabric-api";
+        QTest::newRow("fabric missing, new wording") << " - Mod 'Iris' (iris) 1.8 requires version 0.6 or later of mod 'Sodium' (sodium), which is missing!" << "Sodium is missing" << "search:Sodium";
+        QTest::newRow("fabric wrong") << "\t - Mod 'Iris' (iris) 1.8 requires version 0.6.x of 'Sodium' (sodium), but only the wrong version is present: 0.5.8!" << "Sodium is the wrong version" << "";
+        QTest::newRow("fabric game") << "\t - Mod 'Lithium' (lithium) 0.1 requires version 26.2 of 'Minecraft' (minecraft), but only the wrong version is present: 26.3!" << "Lithium doesn't fit this instance" << "disable:lithium";
+        QTest::newRow("forge missing") << "\tMod ID: 'geckolib', Requested by: 'mobs', Expected range: '[4.4,)', Actual version: '[MISSING]'" << "geckolib is missing" << "search:geckolib";
+        QTest::newRow("memory") << "java.lang.OutOfMemoryError: Java heap space" << "It ran out of memory" << "memory";
+        QTest::newRow("java") << "java.lang.UnsupportedClassVersionError: a/B has been compiled by a more recent version of the Java Runtime (class file version 69.0)" << "It needs a newer Java" << "java";
+        QTest::newRow("xrandr") << "\tat org.lwjgl.opengl.LinuxDisplay.getAvailableDisplayModes(LinuxDisplay.java:951)" << "xrandr isn't installed" << "";
+        QTest::newRow("library") << "/x/java: error while loading shared libraries: libXtst.so.6: cannot open shared object file: No such file" << "libXtst.so.6 isn't installed" << "";
+        QTest::newRow("entrypoint") << "java.lang.RuntimeException: Could not execute entrypoint stage 'client' due to errors, provided by 'badmod' at" << "badmod may be the cause" << "disable:badmod";
+        QTest::newRow("unknown") << "Description: Ticking entity\n\njava.lang.X\nCaused by: java.lang.NullPointerException: oh" << "Louhos doesn't know this one" << "";
+    }
+    void crashes()
+    {
+        QFETCH(QString, log);
+        QFETCH(QString, title);
+        QFETCH(QString, action);
+        const auto f = Crash::explain("[12:00:00] [main/INFO]: hello\n" + log + "\nmore\n");
+        QCOMPARE(f.size(), 1);
+        QCOMPARE(f.first().title, title);
+        QCOMPARE(f.first().action, action);
+        QVERIFY(!f.first().text.contains("%"));
+    }
+
     void otherLaunchers()
     {
         Instance i;
@@ -605,7 +871,7 @@ private slots:
         // Prism, with a world that's really a link to somewhere else
         const QString home = m_dir.path(), prism = home + "/.qttest/share/PrismLauncher", one = home + "/elsewhere/One";
         Util::writeFile(prism + "/prismlauncher.cfg", "[General]\nInstanceDir=" + (home + "/elsewhere").toUtf8() + "\n");
-        Util::writeFile(one + "/instance.cfg", "[General]\nname=My \\\\ Modded\nOverrideMemory=true\nMaxMemAlloc=6144\nJvmArgs=-Dignored\nOverrideJavaArgs=false\ntotalTimePlayed=7200\nlastLaunchTime=1700000000000\n");
+        Util::writeFile(one + "/instance.cfg", "[General]\nname=My \\\\ Modded\nOverrideMemory=true\nMaxMemAlloc=6144\nJvmArgs=-Dignored\nOverrideJavaArgs=false\ntotalTimePlayed=7200\niconKey=my_pack\nManagedPack=true\nManagedPackType=modrinth\nManagedPackID=P1\nManagedPackVersionID=PV\nlastLaunchTime=1700000000000\n");
         Util::writeFile(one + "/mmc-pack.json", StandIn::json({ { "components", A{ O{ { "uid", "org.lwjgl3" }, { "version", "3" } }, O{ { "uid", "net.minecraft" }, { "version", "26.3" } }, O{ { "uid", "net.fabricmc.fabric-loader" }, { "version", "0.20.1" } } } } }));
         Util::writeFile(one + "/minecraft/mods/a.jar", "jar");
         Util::writeFile(one + "/minecraft/logs/latest.log", "log");
@@ -621,6 +887,10 @@ private slots:
         Util::writeFile(mc + "/saves/W/level.dat", "w");
         Util::writeFile(mc + "/versions/x/x.jar", "big");
         Util::writeFile(mc + "/launcher_accounts.json", "secret");
+        QImage red(8, 8, QImage::Format_RGB32);
+        red.fill(Qt::red);
+        QDir().mkpath(prism + "/icons");
+        QVERIFY(red.save(prism + "/icons/my_pack.png"));
         const QStringList before = tree(one) + tree(mc);
 
         Packs *p = m_core->packs();
@@ -637,6 +907,10 @@ private slots:
         QTRY_COMPARE(msg.size(), 1);
         QVERIFY2(!msg.first().at(1).toBool(), qPrintable(msg.first().first().toString()));
         const QString id = made.first().first().toString(), dir = Util::path("instances/" + id);
+        const QVariantMap now = m_core->instances()->get(id);
+        QCOMPARE(now.value("pack").toString() + now.value("packVersion").toString(), QString("P1PV"));
+        QVERIFY(now.value("picture").toString().startsWith(dir + "/icon-"));
+        QFile::remove(now.value("picture").toString());
         QCOMPARE(tree(dir), QStringList({ "instance.json", "minecraft/mods/a.jar", "minecraft/saves/Big/level.dat" }));
         QVERIFY(!QFileInfo(dir + "/minecraft/saves/Big").isSymLink()); // its own copy of the world
         const QVariantMap got = m_core->instances()->get(id);

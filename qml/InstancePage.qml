@@ -5,17 +5,21 @@ import Louhos
 Item {
     id: root
     property string instanceId
-    property string tab: "mod" // mod, resourcepack, shader, log, settings
-    readonly property bool contentTab: tab !== "log" && tab !== "settings"
-    onTabChanged: if (contentTab) Core.content.kind = tab
+    property string tab: "mod" // mod, resourcepack, shader, worlds, shots, log, settings
+    readonly property bool contentTab: ["mod", "resourcepack", "shader"].includes(tab)
+    // contentTab may not have caught up yet when this runs
+    onTabChanged: if (["mod", "resourcepack", "shader"].includes(tab)) Core.content.kind = tab
     property bool browsing: false
     property var game: ({})
     signal back
+    signal packWanted(var game)
+    property var findings: []
+    Connections { target: Core; function onCrashChanged(id) { if (id === root.instanceId) root.findings = Core.crash(id) } }
     signal deleteWanted(string id)
 
     // Keeps showing the last one while fading out.
     function load() { if (instanceId) { const g = Core.instances.get(instanceId); if (g.instanceId) game = g } }
-    onInstanceIdChanged: { load(); browsing = false; if (instanceId) Core.content.instance = instanceId }
+    onInstanceIdChanged: { load(); browsing = false; if (instanceId) { Core.content.instance = instanceId; Core.worlds.instance = instanceId; Core.shots.instance = instanceId; findings = Core.crash(instanceId) } }
     Connections { target: Core.instances; function onInstanceChanged(id) { if (id === root.instanceId) root.load() } }
     readonly property string state_: game.state_ || "idle"
     readonly property bool idle: state_ === "idle"
@@ -34,7 +38,7 @@ Item {
     visible: !root.browsing
     IconButton { x: 18; y: 18; icon: Icons.back; tip: qsTr("Library"); onClicked: root.back() }
 
-    Tile { id: tile; x: 30; y: 70; width: 112; height: 112; art: root.game.iconIndex || 0; colour: root.game.colour || "blue"; busy: root.state_ === "preparing" }
+    Tile { id: tile; x: 30; y: 70; width: 112; height: 112; art: root.game.iconIndex || 0; colour: root.game.colour || "blue"; picture: root.game.picture || ""; busy: root.state_ === "preparing" }
     Column {
         anchors { left: tile.right; leftMargin: 22; right: play.left; rightMargin: 20; verticalCenter: tile.verticalCenter }
         spacing: 6
@@ -68,7 +72,9 @@ Item {
         height: 40
         Segmented {
             anchors.verticalCenter: parent.verticalCenter
-            options: [{ value: "mod", text: qsTr("Mods") }, { value: "resourcepack", text: qsTr("Resource packs") }, { value: "shader", text: qsTr("Shaders") }, { value: "log", text: qsTr("Log") }, { value: "settings", text: qsTr("Settings") }]
+            compact: bar.width < 880
+            options: [{ value: "mod", text: qsTr("Mods"), icon: Icons.puzzle }, { value: "resourcepack", text: qsTr("Resource packs"), icon: Icons.brush }, { value: "shader", text: qsTr("Shaders"), icon: Icons.shader },
+                      { value: "worlds", text: qsTr("Worlds"), icon: Icons.world }, { value: "shots", text: qsTr("Screenshots"), icon: Icons.image }, { value: "log", text: qsTr("Log"), icon: Icons.logText }, { value: "settings", text: qsTr("Settings"), icon: Icons.settings }]
             value: root.tab
             onPicked: v => root.tab = v
         }
@@ -76,7 +82,7 @@ Item {
             anchors.right: parent.right
             anchors.verticalCenter: parent.verticalCenter
             IconButton { visible: root.tab === "log"; enabled: log.count > 0; icon: Icons.copy; tip: qsTr("Copy the log"); onClicked: log.model.copyAll() }
-            IconButton { icon: Icons.folder; tip: qsTr("Open its folder"); onClicked: root.contentTab ? Core.content.openFolder() : Core.instances.openFolder(root.instanceId) }
+            IconButton { icon: Icons.folder; tip: qsTr("Open its folder"); onClicked: root.contentTab ? Core.content.openFolder() : root.tab === "worlds" ? Core.worlds.openFolder() : root.tab === "shots" ? Core.shots.openFolder() : Core.instances.openFolder(root.instanceId) }
             IconButton { enabled: root.idle; icon: Icons.repair; tip: qsTr("Check and repair files"); onClicked: Core.repair(root.instanceId) }
             IconButton { enabled: root.idle; icon: Icons.trash; tip: qsTr("Move to Trash"); onClicked: root.deleteWanted(root.instanceId) }
         }
@@ -88,10 +94,33 @@ Item {
         game: root.game
         onBrowse: kind => { root.browsing = true; browse.start(kind) }
         onLoaderWanted: versionDialog.start()
+        onPackWanted: root.packWanted(root.game)
+    }
+    WorldsTab {
+        visible: root.tab === "worlds"
+        anchors { left: tile.left; right: play.right; top: bar.bottom; topMargin: 12; bottom: parent.bottom }
+        game: root.game
+        onTrashWanted: (folder, name) => { worldDialog.folder = folder; worldDialog.name = name; worldDialog.open() }
+    }
+    ShotsTab {
+        visible: root.tab === "shots"
+        anchors { left: tile.left; right: play.right; top: bar.bottom; topMargin: 12; bottom: parent.bottom }
+        onOpened: row => viewer.start(row)
+    }
+    CrashCard {
+        id: card
+        readonly property bool shown: root.tab === "log" && root.findings.length > 0
+        opacity: root.tab === "log" ? 1 : 0
+        enabled: root.tab === "log"
+        anchors { left: tile.left; right: play.right; top: bar.bottom; topMargin: 12 }
+        findings: root.tab === "log" ? root.findings : []
+        game: root.game
+        onSearch: what => { root.browsing = true; browse.find("mod", what) }
+        onSettingsWanted: root.tab = "settings"
     }
     Rectangle {
         visible: root.tab === "log"
-        anchors { left: tile.left; right: play.right; top: bar.bottom; topMargin: 12; bottom: parent.bottom; bottomMargin: 24 }
+        anchors { left: tile.left; right: play.right; top: card.shown ? card.bottom : bar.bottom; topMargin: 12; bottom: parent.bottom; bottomMargin: 24 }
         radius: Theme.radiusLgx
         color: Theme.bgDark
         ListView {
@@ -154,19 +183,25 @@ Item {
             }
             SettingRow {
                 title: qsTr("Version and mod loader")
-                detail: qsTr("Back up your worlds before going to an older version. Mods made for another one may not work.")
+                detail: qsTr("Mods made for another version may not work.")
                 M3Button { enabled: root.idle; style: "tonal"; icon: Icons.pencil; text: (root.game.version || "") + (root.game.loader ? ", " + Core.loaders.title(root.game.loader) : ""); onClicked: versionDialog.start() }
             }
             SettingRow {
+                visible: !!root.game.pack
+                title: qsTr("Modpack version")
+                detail: qsTr("From Modrinth")
+                M3Button { enabled: root.idle; style: "tonal"; icon: Icons.box; text: qsTr("Change"); onClicked: root.packWanted(root.game) }
+            }
+            SettingRow {
                 title: qsTr("Look")
-                M3Button { style: "tonal"; icon: Icons.art[root.game.iconIndex || 0]; text: qsTr("Change"); onClicked: lookDialog.open() }
+                M3Button { style: "tonal"; icon: root.game.picture ? Icons.image : Icons.art[root.game.iconIndex || 0]; text: qsTr("Change"); onClicked: lookDialog.open() }
             }
             SettingRow {
                 title: qsTr("Memory")
                 detail: root.game.memoryMb > 0 ? Format.memory(root.game.memoryMb) : qsTr("%1, as set in Settings").arg(Format.memory(Core.defaultMemoryMb))
                 Row {
                     spacing: 6
-                    MemorySlider { amount: root.game.memoryMb > 0 ? root.game.memoryMb : Core.defaultMemoryMb; onMoved: form.set("memoryMb", value) }
+                    MemoryField { anchors.verticalCenter: parent.verticalCenter; amount: root.game.memoryMb > 0 ? root.game.memoryMb : Core.defaultMemoryMb; onSaved: mb => form.set("memoryMb", mb) }
                     IconButton { anchors.verticalCenter: parent.verticalCenter; enabled: root.game.memoryMb > 0; icon: Icons.refresh; tip: qsTr("Use the default"); onClicked: form.set("memoryMb", 0) }
                 }
             }
@@ -209,7 +244,16 @@ Item {
     Dialog_ {
         id: lookDialog
         title: qsTr("Look")
-        contentItem: LookPicker { width: 400; art: root.game.iconIndex || 0; colour: root.game.colour || "blue"; onPicked: (a, c) => Core.instances.update(root.instanceId, { iconIndex: a, colour: c }) }
+        contentItem: Column {
+            spacing: 18
+            Row {
+                spacing: 16
+                Tile { width: 72; height: 72; art: root.game.iconIndex || 0; colour: root.game.colour || "blue"; picture: root.game.picture || "" }
+                M3Button { anchors.verticalCenter: parent.verticalCenter; style: "tonal"; icon: Icons.image; text: qsTr("Choose a picture"); onClicked: Core.instances.pickPicture(root.instanceId) }
+            }
+            LookPicker { width: 420; art: root.game.picture ? -1 : root.game.iconIndex || 0; colour: root.game.colour || "blue"; onPicked: (a, c) => Core.instances.update(root.instanceId, { iconIndex: a < 0 ? root.game.iconIndex : a, colour: c, picture: "" }) }
+            M3Button { anchors.right: parent.right; text: qsTr("Done"); onClicked: lookDialog.close() }
+        }
     }
     Dialog_ {
         id: versionDialog
@@ -227,6 +271,12 @@ Item {
             spacing: 16
             VersionPicker { width: 560; version: versionDialog.choice; onPicked: (v, t) => { versionDialog.choice = v; versionDialog.type = t } }
             LoaderPicker { id: loader; width: 560; game: versionDialog.choice }
+            Item {
+                visible: Core.worlds.count > 0
+                width: 560; height: 32
+                Label { anchors.verticalCenter: parent.verticalCenter; width: 480; wrapMode: Text.Wrap; color: Theme.textVariant; text: qsTr("Back up the worlds first. Older versions can't open a world once a newer one has.") }
+                Switch_ { id: safe; anchors { right: parent.right; verticalCenter: parent.verticalCenter } on: true; onToggled: on = !on; Accessible.name: qsTr("Back up the worlds first") }
+            }
             Row {
                 anchors.right: parent.right
                 spacing: 8
@@ -234,8 +284,25 @@ Item {
                 M3Button {
                     enabled: loader.ready && (versionDialog.choice !== root.game.version || loader.kind !== root.game.loader || loader.version !== root.game.loaderVersion)
                     text: qsTr("Change")
-                    onClicked: { Core.instances.update(root.instanceId, { version: versionDialog.choice, type: versionDialog.type, loader: loader.kind, loaderVersion: loader.version }); versionDialog.close() }
+                    onClicked: { Core.change(root.instanceId, { version: versionDialog.choice, type: versionDialog.type, loader: loader.kind, loaderVersion: loader.version }, safe.on && Core.worlds.count > 0 && versionDialog.choice !== root.game.version); versionDialog.close() }
                 }
+            }
+        }
+    }
+    ShotViewer { id: viewer }
+    Dialog_ {
+        id: worldDialog
+        property string folder
+        property string name
+        title: qsTr("Move to Trash?")
+        contentItem: Column {
+            spacing: 24
+            Label { width: 400; wrapMode: Text.Wrap; lineHeight: 1.2; color: Theme.textVariant; text: qsTr("%1 goes to the Trash. Backups you have of it stay here.").arg(worldDialog.name) }
+            Row {
+                anchors.right: parent.right
+                spacing: 8
+                M3Button { style: "text"; text: qsTr("Cancel"); onClicked: worldDialog.close() }
+                M3Button { style: "danger"; text: qsTr("Move to Trash"); onClicked: { worldDialog.close(); Core.worlds.trash(worldDialog.folder) } }
             }
         }
     }

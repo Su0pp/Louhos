@@ -1,4 +1,5 @@
 #include "core.h"
+#include "pictures.h"
 
 #include <QGuiApplication>
 #include <QIcon>
@@ -72,6 +73,7 @@ int main(int argc, char *argv[])
     Pictures pictures;
     QQmlApplicationEngine engine;
     engine.setNetworkAccessManagerFactory(&pictures);
+    engine.addImageProvider(QStringLiteral("rounded"), new RoundedPictures);
     engine.addImportPath(QStringLiteral("qrc:/qt/qml"));
     QObject::connect(&engine, &QQmlApplicationEngine::objectCreationFailed, &app, [] { QCoreApplication::exit(1); }, Qt::QueuedConnection);
     engine.load(QUrl(QStringLiteral("qrc:/qt/qml/Louhos/Main.qml")));

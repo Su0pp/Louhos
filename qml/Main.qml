@@ -30,7 +30,7 @@ ApplicationWindow {
         function onShowWindow() { win.show(); win.raise(); win.requestActivate() }
         function onMessage(text, error, instanceId) {
             snack.target = instanceId
-            snack.show(text, error, instanceId ? qsTr("View log") : "")
+            snack.show(text, error, instanceId ? qsTr("See why") : "")
         }
     }
     Connections {
@@ -130,6 +130,7 @@ ApplicationWindow {
             visible: opacity > 0
             PageFade on opacity {}
             onBack: win.openId = ""
+            onPackWanted: game => packDialog.change(game)
             onDeleteWanted: id => { confirm.instanceId = id; confirm.name = Core.instances.get(id).name; confirm.open() }
         }
         BrowsePage {
@@ -139,7 +140,7 @@ ApplicationWindow {
             visible: opacity > 0
             PageFade on opacity {}
             onBack: win.home()
-            onPackWanted: (id, name) => packDialog.start(id, name)
+            onPackWanted: (id, name, icon) => packDialog.start(id, name, icon)
         }
         ImportPage {
             anchors.fill: parent

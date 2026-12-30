@@ -1,4 +1,5 @@
 #include "core.h"
+#include "crash.h"
 
 #include <QClipboard>
 #include <QDesktopServices>
@@ -16,7 +17,7 @@ Core *Core::self = nullptr;
 
 Core::Core(QObject *parent)
     : QObject(parent), m_versions(&m_net), m_loaders(&m_net), m_content(&m_net, &m_instances),
-      m_modrinth(&m_net, &m_instances, &m_content), m_packs(&m_net, &m_instances, &m_loaders, &m_versions),
+      m_modrinth(&m_net, &m_instances, &m_content), m_worlds(&m_instances), m_packs(&m_net, &m_instances, &m_loaders, &m_versions, &m_worlds),
       m_accounts(&m_net, qEnvironmentVariable("LOUHOS_CLIENT_ID", QString::fromLatin1(ClientId)))
 {
     self = this;
@@ -24,6 +25,10 @@ Core::Core(QObject *parent)
     connect(&m_content, &Content::message, this, [this](const QString &t, bool e) { emit message(t, e, {}); });
     connect(&m_modrinth, &Modrinth::message, this, [this](const QString &t, bool e) { emit message(t, e, {}); });
     connect(&m_packs, &Packs::message, this, [this](const QString &t, bool e) { emit message(t, e, {}); });
+    connect(&m_worlds, &Worlds::message, this, [this](const QString &t, bool e) { emit message(t, e, {}); });
+    connect(&m_shots, &Shots::message, this, [this](const QString &t, bool e) { emit message(t, e, {}); });
+    connect(&m_worlds, &Worlds::jobsChanged, this, &Core::runningChanged);
+    m_packs.fetchPictures();
     m_versions.refresh();
 }
 
@@ -41,7 +46,7 @@ Core *Core::create(QQmlEngine *, QJSEngine *)
 
 int Core::running() const
 {
-    int n = 0;
+    int n = m_worlds.jobs();
     for (const Run &r : m_runs) n += r.process ? 1 : 0;
     return n;
 }
@@ -51,7 +56,7 @@ int Core::systemMemoryMb() const { return int(qint64(sysconf(_SC_PHYS_PAGES)) * 
 int Core::defaultMemoryMb() const
 {
     const int fallback = systemMemoryMb() >= 15000 ? 4096 : 2048;
-    return qBound(512, m_settings.value(QStringLiteral("java/memoryMb"), fallback).toInt(), qMax(512, systemMemoryMb()));
+    return qMax(512, m_settings.value(QStringLiteral("java/memoryMb"), fallback).toInt());
 }
 
 void Core::setDefaultMemoryMb(int mb)
@@ -74,14 +79,22 @@ GameLog *Core::log(const QString &id)
 void Core::copyText(const QString &t) const { QGuiApplication::clipboard()->setText(t); }
 void Core::openDataFolder() const { QDir().mkpath(dataDir()); QDesktopServices::openUrl(QUrl::fromLocalFile(dataDir())); }
 
-void Core::play(const QString &id) { prepare(id, false); }
+void Core::play(const QString &id, const QString &world) { prepare(id, false, world); }
 void Core::repair(const QString &id) { prepare(id, true); }
 
-void Core::prepare(const QString &id, bool verify)
+void Core::change(const QString &id, const QVariantMap &values, bool backup)
+{
+    if (!backup) { m_instances.update(id, values); return; }
+    QString note = values.value(QStringLiteral("version")).toString();
+    m_worlds.backupAll(id, note.replace(u'/', u'-'), [this, id, values](bool ok) { if (ok) m_instances.update(id, values); });
+}
+
+void Core::prepare(const QString &id, bool verify, const QString &world)
 {
     const Instance *i = m_instances.find(id);
     if (!i || m_runs.contains(id) || i->state != QLatin1String("idle")) return;
     Run run;
+    run.world = world;
     run.installer = new Installer(&m_net, this);
     m_runs.insert(id, run);
     m_instances.setState(id, QStringLiteral("preparing"), -1, tr("Getting ready"));
@@ -143,6 +156,8 @@ void Core::spawn(const QString &id, const Installed &in, const Accounts::Session
     l.accessToken = l.demo ? QStringLiteral("0") : s.token;
     l.clientId = s.clientId;
     l.xuid = s.xuid;
+    l.world = m_runs.value(id).world;
+    l.quickPlayLog = QStringLiteral("quickPlay/log.json"); // in the game's folder
     cmd << in.java;
     cmd += McVersion::arguments(in.version, l);
 
@@ -178,6 +193,8 @@ void Core::spawn(const QString &id, const Installed &in, const Accounts::Session
     run.installer = nullptr;
     run.process = p;
     run.clock.start();
+    run.started = QDateTime::currentDateTime();
+    if (m_crashes.remove(id)) emit crashChanged(id);
     m_instances.setState(id, QStringLiteral("running"));
     m_instances.started(id);
     p->start(QIODevice::ReadOnly);
@@ -197,16 +214,55 @@ void Core::ended(const QString &id, int code, bool crashed)
     const Instance *i = m_instances.find(id);
     if ((code != 0 || crashed) && !r.stopping && i) {
         l->note(crashed ? tr("Minecraft was cut off (signal %1).").arg(code) : tr("Minecraft stopped with code %1.").arg(code), QStringLiteral("error"));
+        explain(id, r.started);
         emit message(tr("%1 stopped with an error.").arg(i->name), true, id);
     } else {
         l->note(tr("Minecraft closed."));
     }
+    m_worlds.backupPlayed(id, r.started);
     emit runningChanged();
+}
+
+void Core::explain(const QString &id, const QDateTime &since)
+{
+    const Instance *i = m_instances.find(id);
+    if (!i) return;
+    QString text;
+    GameLog *l = log(id);
+    for (int n = 0; n < l->rowCount(); ++n) text += l->data(l->index(n), Qt::UserRole).toString() + u'\n';
+    // The crash report says more than the log, when there is one.
+    for (const auto &[dir, name] : { std::pair{ QStringLiteral("/crash-reports"), QStringLiteral("*.txt") }, { QString(), QStringLiteral("hs_err_pid*.log") } }) {
+        const QFileInfoList files = QDir(i->gameDir() + dir).entryInfoList({ name }, QDir::Files, QDir::Time);
+        if (files.isEmpty() || files.first().lastModified() < since) continue;
+        QFile f(files.first().absoluteFilePath());
+        if (f.open(QIODevice::ReadOnly)) text += QString::fromUtf8(f.read(2 * 1024 * 1024));
+    }
+    QVariantList out;
+    for (const Crash::Finding &f : Crash::explain(text))
+        out << QVariantMap{ { "title", f.title }, { "text", f.text }, { "action", f.action.section(u':', 0, 0) }, { "value", f.action.section(u':', 1) } };
+    m_crashes.insert(id, out);
+    emit crashChanged(id);
+}
+
+// Switches off every file of a mod. Works by the id mods use among themselves, as logs do.
+void Core::disableMod(const QString &id, const QString &modId)
+{
+    const Instance *i = m_instances.find(id);
+    if (!i) return;
+    const QString dir = i->gameDir() + QStringLiteral("/mods/");
+    QStringList names;
+    for (const QString &f : QDir(dir).entryList({ QStringLiteral("*.jar") }, QDir::Files)) {
+        const Content::Item m = Content::read(dir + f, QStringLiteral("mod"));
+        if (m.modId.compare(modId, Qt::CaseInsensitive) == 0 && QFile::rename(dir + f, dir + f + QStringLiteral(".disabled"))) names << m.name;
+    }
+    if (names.isEmpty()) emit message(tr("No file of %1 was found in the mods folder. It may be inside another mod.").arg(modId), true, {});
+    else emit message(tr("%1 is switched off.").arg(names.join(QStringLiteral(", "))), false, {});
+    m_content.refresh();
 }
 
 void Core::stop(const QString &id)
 {
-    if (m_packs.cancel(id) || !m_runs.contains(id)) return;
+    if (m_packs.cancel(id) || m_worlds.cancel(id) || !m_runs.contains(id)) return;
     Run &r = m_runs[id];
     if (!r.process) { drop(id); return; }
     const qint64 pid = r.process->processId();

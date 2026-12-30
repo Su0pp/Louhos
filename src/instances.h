@@ -10,6 +10,10 @@ struct Instance {
     int icon = 0;
     QDateTime created, lastPlayed;
     qint64 playSeconds = 0;
+    int backupKeep = 0;  // automatic backups to keep of each world, 0 = none
+    QString picture;     // file in its folder; empty: the glyph
+    bool pictureSet = false; // decided, so a modpack's own isn't fetched (again)
+    QString picturePath() const;
     QString pack, packVersion; // Modrinth modpack it was made from
     int memoryMb = 0, width = 0, height = 0; // 0 = the default
     QString javaPath, javaArgs, wrapper;
@@ -33,6 +37,7 @@ public:
     int rowCount(const QModelIndex &p = {}) const override { return p.isValid() ? 0 : int(m_list.size()); }
     QVariant data(const QModelIndex &i, int role) const override;
     QHash<int, QByteArray> roleNames() const override;
+    QStringList ids() const;
     int count() const { return int(m_list.size()); }
 
     const Instance *find(const QString &id) const;
@@ -43,6 +48,9 @@ public:
     // For modpacks and imports: shown while it's being filled, and gone again if that doesn't work out.
     QString begin(const Instance &i);
     void finish(const QString &id);
+    // Any format Qt can read. False if it can't.
+    bool setPicture(const QString &id, const QByteArray &data);
+    Q_INVOKABLE void pickPicture(const QString &id);
     void discard(const QString &id);
     void set(const Instance &i); // everything but its state
     Q_INVOKABLE void update(const QString &id, const QVariantMap &values);

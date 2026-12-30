@@ -36,7 +36,7 @@ Item {
             height: 88
             radius: Theme.radiusLgx
             color: Theme.surfaceContainerLow
-            Tile { id: tile; x: 16; width: 56; height: 56; anchors.verticalCenter: parent.verticalCenter; art: row.modelData.icon; colour: row.modelData.colour }
+            Tile { id: tile; x: 16; width: 56; height: 56; anchors.verticalCenter: parent.verticalCenter; art: row.modelData.icon; colour: row.modelData.colour; picture: row.modelData.picture }
             Column {
                 anchors { left: tile.right; leftMargin: 16; right: button.left; rightMargin: 14; verticalCenter: parent.verticalCenter }
                 spacing: 3

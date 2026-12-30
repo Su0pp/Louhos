@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.21)
-project(louhos VERSION 0.3.0 LANGUAGES CXX)
+project(louhos VERSION 0.4.0 LANGUAGES CXX)
 
 set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -14,8 +14,8 @@ if(LOUHOS_WITH_KEYRING)
     pkg_check_modules(SECRET REQUIRED IMPORTED_TARGET libsecret-1)
 endif()
 
-set(QML_NAMES Main Theme Icons Format Label Tile Field Segmented MemorySlider Dialog_ LookPicker PlayButton ProgressLine
-    Snackbar IconButton M3Button ScrollBarM3 TipM3 WheelScroller SettingRow SettingField Switch_ ProjectIcon LoaderPicker ContentTab BrowsePage PackDialog ImportPage FabMenu VersionPicker NewInstanceDialog
+set(QML_NAMES Main Theme Icons Format Label Tile Field Segmented Dialog_ LookPicker PlayButton ProgressLine
+    Snackbar IconButton M3Button ScrollBarM3 TipM3 WheelScroller SettingRow SettingField Switch_ ProjectIcon LoaderPicker ContentTab BrowsePage PackDialog ImportPage FabMenu MemoryField WorldsTab ShotsTab ShotViewer CrashCard AddButton RoundedImage VersionPicker NewInstanceDialog
     LibraryPage InstancePage AccountsPage SettingsPage)
 foreach(n IN LISTS QML_NAMES)
     list(APPEND QML_PATHS qml/${n}.qml)
@@ -23,7 +23,7 @@ foreach(n IN LISTS QML_NAMES)
 endforeach()
 set_source_files_properties(qml/Theme.qml qml/Icons.qml qml/Format.qml PROPERTIES QT_QML_SINGLETON_TYPE TRUE)
 
-qt_add_executable(louhos src/main.cpp)
+qt_add_executable(louhos src/main.cpp src/pictures.h)
 qt_add_qml_module(louhos
     URI Louhos
     VERSION 1.0
@@ -44,6 +44,9 @@ qt_add_qml_module(louhos
         src/modrinth.h src/modrinth.cpp
         src/filepicker.h src/filepicker.cpp
         src/packs.h src/packs.cpp
+        src/shots.h src/shots.cpp
+        src/crash.h src/crash.cpp
+        src/worlds.h src/worlds.cpp
         src/core.h src/core.cpp
     QML_FILES ${QML_PATHS}
 )

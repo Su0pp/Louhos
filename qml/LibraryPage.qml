@@ -65,6 +65,7 @@ Item {
             required property real progress
             required property string status
             required property string loader
+            required property string picture
             readonly property bool preparing: state_ === "preparing"
             width: grid.cellWidth
             height: grid.cellHeight
@@ -85,7 +86,7 @@ Item {
                 Behavior on color { ColorAnimation { duration: Theme.durEffects } }
                 MouseArea { id: area; anchors.fill: parent; hoverEnabled: true; cursorShape: Qt.PointingHandCursor; onClicked: root.opened(cell.instanceId) }
 
-                Tile { id: tile; x: 18; y: 18; art: cell.iconIndex; colour: cell.colour; busy: cell.preparing }
+                Tile { id: tile; x: 18; y: 18; art: cell.iconIndex; colour: cell.colour; picture: cell.picture; busy: cell.preparing }
                 Column {
                     anchors { left: tile.right; leftMargin: 14; right: play.left; rightMargin: 10; verticalCenter: tile.verticalCenter }
                     spacing: 4

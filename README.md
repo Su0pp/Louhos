@@ -26,11 +26,19 @@ account that owns Minecraft: Java Edition. Without one, only Minecraft's own dem
 - Mods, resource packs and shaders from [Modrinth](https://modrinth.com), showing only what fits the instance and
   installing the other mods they need
 - Turning mods off and on, removing them, and dropping in files of your own, which are looked up on Modrinth by checksum
-- Modpacks from Modrinth or from an `.mrpack` file, each as an instance of its own
+- Modpacks from Modrinth or from an `.mrpack` file, each as an instance of its own with the modpack's picture. Moving to
+  another version of the modpack keeps the mods you added and the settings you changed
 - Updates for mods, resource packs and shaders, one at a time or all together. Replaced files go to the Trash, and mods
   that aren't made for the instance's Minecraft version are marked
 - Importing instances from Prism Launcher, MultiMC and the official launcher, with worlds, mods and settings. They are
   copied; the originals aren't changed
+- Worlds with their size, mode and version: back them up, restore them, add one from a zip or folder, or start Minecraft
+  right in one (1.20 and newer). Backups are ordinary zip files, and can be made automatically after playing and before
+  changing Minecraft version
+- Screenshots, with a viewer
+- After a crash, what probably went wrong and a button that helps: finding a missing mod, switching off a broken one,
+  changing the memory
+- Your own picture for an instance, or one of the built-in looks
 - The Java version each Minecraft version asks for, downloaded from Mojang
 - Every downloaded game file checked against its published checksum where there is one, and a repair button that checks them again
 - Sign-in with Microsoft in your browser, with more than one account
@@ -44,7 +52,7 @@ account that owns Minecraft: Java Edition. Without one, only Minecraft's own dem
       from Modrinth, with the other mods they need
 - [x] **3. Modpacks:** installing them from Modrinth, updating mods, importing instances from Prism Launcher
       and the official launcher
-- [ ] **4. Around the game:** worlds and backups, screenshots, help with reading crashes, updating a whole modpack
+- [x] **4. Around the game:** worlds and backups, screenshots, help with reading crashes, updating a whole modpack
 - [ ] **5. Integration:** starting instances from [Pelihalli](https://github.com/Su0pp/Pelihalli), colours from the wallpaper
 
 ## Sign-in and privacy
@@ -98,7 +106,7 @@ sudo cmake --install build      # install it
 
 | Path | Contents |
 |---|---|
-| `~/.local/share/louhos/instances/` | Your instances. The game's folder is `minecraft/` inside each one |
+| `~/.local/share/louhos/instances/` | Your instances. The game's folder is `minecraft/` inside each one, and world backups are in `backups/` |
 | `~/.local/share/louhos/{versions,loaders,libraries,assets,java}/` | Downloaded files, shared by all instances |
 | `~/.config/louhos/louhos.conf` | Settings |
 

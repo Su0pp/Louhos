@@ -155,7 +155,9 @@ static void collect(const QJsonArray &args, const Features &features, QStringLis
 
 QStringList arguments(const QJsonObject &version, const Launch &l)
 {
-    const Features features{ { QStringLiteral("is_demo_user"), l.demo },
+    const Features features{ { QStringLiteral("is_quick_play_singleplayer"), !l.world.isEmpty() },
+                             { QStringLiteral("has_quick_plays_support"), !l.world.isEmpty() },
+                             { QStringLiteral("is_demo_user"), l.demo },
                              { QStringLiteral("has_custom_resolution"), l.width > 0 && l.height > 0 } };
     const QHash<QString, QString> vars{
         { "auth_player_name", l.playerName },
@@ -173,6 +175,8 @@ QStringList arguments(const QJsonObject &version, const Launch &l)
         { "user_type", l.userType },
         { "version_type", version.value(QLatin1String("type")).toString() },
         { "user_properties", "{}" },
+        { "quickPlaySingleplayer", l.world },
+        { "quickPlayPath", l.quickPlayLog },
         { "resolution_width", QString::number(l.width) },
         { "resolution_height", QString::number(l.height) },
         { "natives_directory", l.nativesDir },

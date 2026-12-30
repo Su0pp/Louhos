@@ -1,10 +1,12 @@
 #include "instances.h"
+#include "filepicker.h"
 #include "util.h"
 
 #include <QDesktopServices>
 #include <QDir>
 #include <QFile>
 #include <QFileInfo>
+#include <QImage>
 #include <QUrl>
 
 static QString root() { return Util::path(QStringLiteral("instances")); }
@@ -13,8 +15,10 @@ QString Instance::gameDir() const { return root() + QLatin1Char('/') + id + QStr
 
 static const QString Unfinished = QStringLiteral("/.unfinished");
 
+QString Instance::picturePath() const { return picture.isEmpty() ? QString() : root() + u'/' + id + u'/' + picture; }
+
 static const char *const Roles[] = { "instanceId", "name", "version", "type", "colour", "iconIndex", "lastPlayed", "playSeconds",
-                                     "memoryMb", "width", "height", "javaPath", "javaArgs", "wrapper", "loader", "loaderVersion", "state_", "progress", "status" };
+                                     "memoryMb", "width", "height", "javaPath", "javaArgs", "wrapper", "loader", "loaderVersion", "picture", "pack", "packVersion", "backupKeep", "state_", "progress", "status" };
 
 InstanceStore::InstanceStore(QObject *parent) : QAbstractListModel(parent)
 {
@@ -46,6 +50,10 @@ InstanceStore::InstanceStore(QObject *parent) : QAbstractListModel(parent)
         i.javaArgs = s("javaArgs");
         i.wrapper = s("wrapper");
         i.pack = s("pack");
+        i.backupKeep = o.value(QLatin1String("backupKeep")).toInt();
+        i.pictureSet = o.contains(QLatin1String("picture"));
+        i.picture = QFileInfo(s("picture")).fileName();
+        if (!i.picture.isEmpty() && !QFileInfo::exists(i.picturePath())) i.picture.clear();
         i.packVersion = s("packVersion");
         m_list << i;
     }
@@ -67,7 +75,8 @@ QVariantMap InstanceStore::map(const Instance &i) const
     return { { "instanceId", i.id }, { "name", i.name }, { "version", i.version }, { "type", i.type }, { "colour", i.colour },
              { "iconIndex", i.icon }, { "lastPlayed", i.lastPlayed }, { "playSeconds", i.playSeconds }, { "memoryMb", i.memoryMb },
              { "width", i.width }, { "height", i.height }, { "javaPath", i.javaPath }, { "javaArgs", i.javaArgs },
-             { "wrapper", i.wrapper }, { "loader", i.loader }, { "loaderVersion", i.loaderVersion }, { "state_", i.state }, { "progress", i.progress }, { "status", i.status } };
+             { "wrapper", i.wrapper }, { "loader", i.loader }, { "loaderVersion", i.loaderVersion },
+             { "picture", i.picturePath() }, { "pack", i.pack }, { "packVersion", i.packVersion }, { "backupKeep", i.backupKeep }, { "state_", i.state }, { "progress", i.progress }, { "status", i.status } };
 }
 
 QVariant InstanceStore::data(const QModelIndex &i, int role) const
@@ -191,6 +200,8 @@ bool InstanceStore::save(const Instance &i)
                             { "windowHeight", i.height }, { "javaPath", i.javaPath }, { "javaArgs", i.javaArgs }, { "wrapper", i.wrapper },
                             { "loader", i.loader }, { "loaderVersion", i.loaderVersion },
                             { "pack", i.pack }, { "packVersion", i.packVersion } };
+    if (i.pictureSet) o.insert(QStringLiteral("picture"), i.picture);
+    o.insert(QStringLiteral("backupKeep"), i.backupKeep);
     for (auto it = mine.begin(); it != mine.end(); ++it) o.insert(it.key(), it.value());
     if (Util::writeJson(file(i.id), o, &error)) return true;
     emit failed(error);
@@ -218,6 +229,13 @@ void InstanceStore::update(const QString &id, const QVariantMap &v)
     text("loader", i.loader);
     text("loaderVersion", i.loaderVersion);
     text("colour", i.colour);
+    text("packVersion", i.packVersion);
+    number("backupKeep", i.backupKeep);
+    if (v.contains(QLatin1String("picture"))) { // only ever cleared this way: back to a glyph
+        if (!i.picture.isEmpty()) QFile::remove(i.picturePath());
+        i.picture.clear();
+        i.pictureSet = true;
+    }
     number("iconIndex", i.icon);
     number("memoryMb", i.memoryMb);
     number("width", i.width);
@@ -227,6 +245,40 @@ void InstanceStore::update(const QString &id, const QVariantMap &v)
     text("wrapper", i.wrapper);
     save(i);
     touch(n);
+}
+
+QStringList InstanceStore::ids() const
+{
+    QStringList out;
+    for (const Instance &i : m_list) out << i.id;
+    return out;
+}
+
+bool InstanceStore::setPicture(const QString &id, const QByteArray &data)
+{
+    const int n = index(id);
+    QImage img = QImage::fromData(data);
+    if (n < 0 || img.isNull()) return false;
+    if (img.width() > 512 || img.height() > 512) img = img.scaled(512, 512, Qt::KeepAspectRatio, Qt::SmoothTransformation);
+    Instance &i = m_list[n];
+    // A new name each time, so nothing shows a remembered old one.
+    const QString name = QStringLiteral("icon-%1.png").arg(QDateTime::currentMSecsSinceEpoch(), 0, 36);
+    if (!img.save(root() + u'/' + id + u'/' + name, "PNG")) return false;
+    if (!i.picture.isEmpty()) QFile::remove(i.picturePath());
+    i.picture = name;
+    i.pictureSet = true;
+    if (!QFileInfo::exists(root() + u'/' + id + Unfinished)) save(i);
+    touch(n);
+    return true;
+}
+
+void InstanceStore::pickPicture(const QString &id)
+{
+    FilePicker::open(tr("Choose a picture"), false, tr("Pictures"), { QStringLiteral("*.png"), QStringLiteral("*.jpg"), QStringLiteral("*.jpeg"), QStringLiteral("*.webp"), QStringLiteral("*.gif"), QStringLiteral("*.svg") },
+        [this, id](const QString &p) {
+        QFile f(p);
+        if (!f.open(QIODevice::ReadOnly) || !setPicture(id, f.read(32 * 1024 * 1024))) emit failed(tr("%1 couldn't be read as a picture.").arg(QFileInfo(p).fileName()));
+    }, [this] { emit failed(tr("The system file picker isn't available (it needs xdg-desktop-portal).")); });
 }
 
 bool InstanceStore::trash(const QString &id)

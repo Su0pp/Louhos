@@ -17,7 +17,7 @@ Rectangle {
         timer.interval = error ? 12000 : 5000
         timer.restart()
     }
-    width: Math.min(parent.width - 48, Math.min(620, msg.implicitWidth + 40 + buttons.width))
+    width: Math.min(parent.width - 48, Math.min(620, Math.ceil(measure.advanceWidth) + 44 + buttons.width))
     height: Math.max(52, msg.height + 28)
     radius: Theme.radiusLg
     color: isError ? Theme.errorContainerColor : Theme.surfaceContainerHighest
@@ -27,6 +27,7 @@ Rectangle {
     Behavior on opacity { NumberAnimation { duration: Theme.durEffects } }
     Timer { id: timer; onTriggered: if (hover.containsMouse) restart(); else root.shown = false }
     MouseArea { id: hover; anchors.fill: parent; hoverEnabled: true }
+    TextMetrics { id: measure; font: msg.font; text: msg.text }
     Label {
         id: msg
         x: 18

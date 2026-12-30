@@ -11,6 +11,7 @@
 
 class LoaderList;
 class VersionList;
+class Worlds;
 
 // New instances made from something: a Modrinth modpack (.mrpack), or another launcher's instance.
 class Packs : public QObject
@@ -29,9 +30,10 @@ public:
     struct Found {
         QString launcher, note, folder; // folder: the game's own
         bool official = false;          // shares its folder with the launcher's files
+        QString picture;                // file of theirs
         Instance instance;
     };
-    Packs(QNetworkAccessManager *net, InstanceStore *store, LoaderList *loaders, VersionList *versions, QObject *parent = nullptr);
+    Packs(QNetworkAccessManager *net, InstanceStore *store, LoaderList *loaders, VersionList *versions, Worlds *worlds, QObject *parent = nullptr);
     ~Packs() override;
 
     QVariantList versions() const { return m_versions; }
@@ -41,7 +43,13 @@ public:
     bool scanning() const { return m_scanning; }
 
     Q_INVOKABLE void look(const QString &project);
-    Q_INVOKABLE void install(const QString &project, const QString &title, const QString &version);
+    Q_INVOKABLE void install(const QString &project, const QString &title, const QString &version, const QString &icon = {});
+    // Moves an instance to another version of the modpack it came from.
+    Q_INVOKABLE void update(const QString &instance, const QString &version);
+    // A newer stable version, if one is known: { id, name }. check() looks, and newer() changes.
+    Q_INVOKABLE void check(const QString &instance);
+    Q_INVOKABLE QVariantMap newer(const QString &instance) const { return m_newer.value(instance); }
+    void fetchPictures(); // for modpacks installed before Louhos kept them
     Q_INVOKABLE void installFile(const QString &path);
     Q_INVOKABLE void pickFile();
     Q_INVOKABLE void installUrls(const QList<QUrl> &urls); // dropped on the window
@@ -61,16 +69,24 @@ signals:
     void versionsChanged();
     void foundChanged();
     void message(const QString &text, bool error);
+    void newerChanged(const QString &instance);
     void created(const QString &instance); // appeared in the library
 
 private:
     struct Job {
         QString id, archive;
         bool temporary = false;
+        QString staging;        // when updating
+        QString version;        // to this one
         std::unique_ptr<Downloader> dl;
         std::shared_ptr<std::atomic<bool>> stop = std::make_shared<std::atomic<bool>>(false);
     };
     using JobPtr = std::shared_ptr<Job>;
+    static QVector<FileTask> packFiles(const QJsonObject &index, const QString &root, QString *error);
+    void getPicture(const QString &instance, const QString &url);
+    void startUpdate(const JobPtr &j);
+    void planUpdate(const JobPtr &j);
+    void applyUpdate(const JobPtr &j, const Instance &to, const QJsonObject &oldIndex, const QJsonObject &newIndex);
     JobPtr begin(const Instance &i);
     void openArchive(const JobPtr &j);
     void gotIndex(const JobPtr &j, const QJsonObject &index);
@@ -83,6 +99,9 @@ private:
     InstanceStore *m_store;
     LoaderList *m_loaders;
     VersionList *m_list;
+    Worlds *m_worlds;
+    QHash<QString, QVariantMap> m_newer;
+    QSet<QString> m_checked;
     QVariantList m_versions;
     QString m_project, m_error;
     bool m_busy = false, m_scanning = false;

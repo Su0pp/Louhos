@@ -32,6 +32,12 @@ QtObject {
     readonly property string importIn: g(0xF02FA)
     readonly property string update:   g(0xF06B0)
 
+    readonly property string world:    g(0xF01E7)
+    readonly property string archive:  g(0xF003C)
+    readonly property string image:    g(0xF02E9)
+    readonly property string forward:  g(0xF0054)
+    readonly property string logText:  g(0xF09EE)
+
     // What an instance can look like
     readonly property var art: [0xF08B7, 0xF04E5, 0xF01A7, 0xF0531, 0xF011A, 0xF024A, 0xF0238, 0xF0463, 0xF01C8, 0xF018B,
                                 0xF0CC6, 0xF023A, 0xF07DF, 0xF0594, 0xF0717, 0xF0498].map(c => g(c))

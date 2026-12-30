@@ -7,6 +7,8 @@
 #include "loaders.h"
 #include "modrinth.h"
 #include "packs.h"
+#include "shots.h"
+#include "worlds.h"
 #include "versions.h"
 #include <QElapsedTimer>
 #include <QProcess>
@@ -28,8 +30,10 @@ class Core : public QObject
     Q_PROPERTY(Content *content READ content CONSTANT)
     Q_PROPERTY(Modrinth *modrinth READ modrinth CONSTANT)
     Q_PROPERTY(Packs *packs READ packs CONSTANT)
+    Q_PROPERTY(Worlds *worlds READ worlds CONSTANT)
+    Q_PROPERTY(Shots *shots READ shots CONSTANT)
     Q_PROPERTY(Accounts *accounts READ accounts CONSTANT)
-    Q_PROPERTY(int running READ running NOTIFY runningChanged) // games open right now
+    Q_PROPERTY(int running READ running NOTIFY runningChanged) // games open right now, and backups after them
     Q_PROPERTY(int systemMemoryMb READ systemMemoryMb CONSTANT)
     Q_PROPERTY(int defaultMemoryMb READ defaultMemoryMb WRITE setDefaultMemoryMb NOTIFY settingsChanged)
     Q_PROPERTY(QString dataDir READ dataDir CONSTANT)
@@ -46,6 +50,8 @@ public:
     Content *content() { return &m_content; }
     Modrinth *modrinth() { return &m_modrinth; }
     Packs *packs() { return &m_packs; }
+    Worlds *worlds() { return &m_worlds; }
+    Shots *shots() { return &m_shots; }
     Accounts *accounts() { return &m_accounts; }
     int running() const;
     int systemMemoryMb() const;
@@ -54,7 +60,12 @@ public:
     QString dataDir() const { return Util::dataDir(); }
     QString appVersion() const { return QStringLiteral(LOUHOS_VERSION); }
 
-    Q_INVOKABLE void play(const QString &id);
+    Q_INVOKABLE void play(const QString &id, const QString &world = {});
+    // Changes version or mod loader, after backing up the worlds if asked to.
+    Q_INVOKABLE void change(const QString &id, const QVariantMap &values, bool backup);
+    // What probably went wrong last time: { title, text, action, value }
+    Q_INVOKABLE QVariantList crash(const QString &id) const { return m_crashes.value(id); }
+    Q_INVOKABLE void disableMod(const QString &id, const QString &modId);
     Q_INVOKABLE void repair(const QString &id);
     Q_INVOKABLE void stop(const QString &id); // cancels the preparing, or closes the game; again: forces it
     Q_INVOKABLE GameLog *log(const QString &id);
@@ -66,6 +77,7 @@ signals:
     void settingsChanged();
     void message(const QString &text, bool error, const QString &instanceId);
     void showWindow();
+    void crashChanged(const QString &id);
 
 private:
     struct Run {
@@ -73,8 +85,11 @@ private:
         QProcess *process = nullptr;
         QElapsedTimer clock;
         bool stopping = false;
+        QString world;
+        QDateTime started;
     };
-    void prepare(const QString &id, bool verify);
+    void explain(const QString &id, const QDateTime &since);
+    void prepare(const QString &id, bool verify, const QString &world = {});
     void launch(const QString &id, const Installed &in);
     void spawn(const QString &id, const Installed &in, const Accounts::Session &s);
     void ended(const QString &id, int code, bool crashed);
@@ -87,7 +102,10 @@ private:
     LoaderList m_loaders;
     Content m_content;
     Modrinth m_modrinth;
+    Worlds m_worlds;
+    Shots m_shots;
     Packs m_packs;
+    QHash<QString, QVariantList> m_crashes;
     Accounts m_accounts;
     QHash<QString, Run> m_runs;
     QHash<QString, GameLog *> m_logs;

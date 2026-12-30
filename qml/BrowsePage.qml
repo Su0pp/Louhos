@@ -8,7 +8,8 @@ Item {
     property var game: ({})
     property string kind: "mod"
     signal back
-    signal packWanted(string project, string name)
+    signal packWanted(string project, string name, string icon)
+    function find(k, what) { start(k); search.text = what; store.query = what }
     readonly property bool packs: kind === "modpack"
     readonly property var store: Core.modrinth
 
@@ -83,7 +84,7 @@ Item {
                     enabled: row.progress === ""
                     style: row.progress === "" ? "filled" : "tonal"
                     text: row.progress === "installed" ? qsTr("Installed") : row.progress === "installing" ? qsTr("Installing") : qsTr("Install")
-                    onClicked: root.packs ? root.packWanted(row.project, row.title) : root.store.install(row.project)
+                    onClicked: root.packs ? root.packWanted(row.project, row.title, row.icon) : root.store.install(row.project)
                 }
             }
         }

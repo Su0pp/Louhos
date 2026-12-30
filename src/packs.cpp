@@ -1,11 +1,14 @@
 #include "packs.h"
+#include "content.h"
 #include "filepicker.h"
 #include "loaders.h"
 #include "modrinth.h"
 #include "versions.h"
+#include "worlds.h"
 
 #include <QCoreApplication>
 #include <QDir>
+#include <QDirIterator>
 #include <QFile>
 #include <QFileInfo>
 #include <QJsonArray>
@@ -22,8 +25,8 @@
 #include <sys/ioctl.h>
 #include <unistd.h>
 
-Packs::Packs(QNetworkAccessManager *net, InstanceStore *store, LoaderList *loaders, VersionList *versions, QObject *parent)
-    : QObject(parent), m_net(net), m_store(store), m_loaders(loaders), m_list(versions) {}
+Packs::Packs(QNetworkAccessManager *net, InstanceStore *store, LoaderList *loaders, VersionList *versions, Worlds *worlds, QObject *parent)
+    : QObject(parent), m_net(net), m_store(store), m_loaders(loaders), m_list(versions), m_worlds(worlds) {}
 
 Packs::~Packs()
 {
@@ -89,7 +92,7 @@ static Instance fresh(const QString &name)
     return i;
 }
 
-void Packs::install(const QString &project, const QString &title, const QString &version)
+void Packs::install(const QString &project, const QString &title, const QString &version, const QString &icon)
 {
     Instance i = fresh(title);
     i.pack = project;
@@ -97,6 +100,7 @@ void Packs::install(const QString &project, const QString &title, const QString 
     const JobPtr j = begin(i);
     if (!j) return;
     m_store->setState(j->id, QStringLiteral("preparing"), -1, tr("Getting the modpack"));
+    getPicture(j->id, icon);
     QNetworkReply *r = m_net->get(Util::request(QUrl(QStringLiteral("https://api.modrinth.com/v2/version/") + version)));
     connect(r, &QNetworkReply::finished, this, [this, r, j] {
         r->deleteLater();
@@ -156,18 +160,15 @@ void Packs::openArchive(const JobPtr &j)
     });
 }
 
-void Packs::gotIndex(const JobPtr &j, const QJsonObject &index)
+static std::pair<QString, QString> packLoader(const QJsonObject &needs)
 {
-    const QJsonObject needs = index.value(QLatin1String("dependencies")).toObject();
-    const QString game = needs.value(QLatin1String("minecraft")).toString();
-    if (index.value(QLatin1String("formatVersion")).toInt() != 1 || game.isEmpty()) { fail(j, tr("This isn't a modpack Louhos can read.")); return; }
-    QString loader, loaderVersion;
     for (const auto &[key, kind] : { std::pair{ "fabric-loader", "fabric" }, { "quilt-loader", "quilt" }, { "neoforge", "neoforge" }, { "forge", "forge" } })
-        if (needs.contains(QLatin1String(key))) { loader = QLatin1String(kind); loaderVersion = needs.value(QLatin1String(key)).toString(); }
+        if (needs.contains(QLatin1String(key))) return { QLatin1String(kind), needs.value(QLatin1String(key)).toString() };
+    return {};
+}
 
-    const Instance *have = m_store->find(j->id);
-    if (!have) return;
-    const QString root = have->gameDir();
+QVector<FileTask> Packs::packFiles(const QJsonObject &index, const QString &root, QString *error)
+{
     static const QSet<QString> hosts{ "cdn.modrinth.com", "github.com", "raw.githubusercontent.com", "gitlab.com" }; // the format's own list
     QVector<FileTask> tasks;
     for (const QJsonValue &v : index.value(QLatin1String("files")).toArray()) {
@@ -183,9 +184,26 @@ void Packs::gotIndex(const JobPtr &j, const QJsonObject &index)
             if (t.url.isEmpty()) t.url = url;
             else if (t.fallback.isEmpty()) t.fallback = url;
         }
-        if (t.path.isEmpty() || t.url.isEmpty() || !Util::isSha1(t.sha1)) { fail(j, tr("The modpack lists a file that can't be used: %1").arg(f.value(QLatin1String("path")).toString())); return; }
+        if (t.path.isEmpty() || t.url.isEmpty() || !Util::isSha1(t.sha1)) {
+            *error = tr("The modpack lists a file that can't be used: %1").arg(f.value(QLatin1String("path")).toString());
+            return {};
+        }
         tasks << t;
     }
+    return tasks;
+}
+
+void Packs::gotIndex(const JobPtr &j, const QJsonObject &index)
+{
+    const QJsonObject needs = index.value(QLatin1String("dependencies")).toObject();
+    const QString game = needs.value(QLatin1String("minecraft")).toString();
+    if (index.value(QLatin1String("formatVersion")).toInt() != 1 || game.isEmpty()) { fail(j, tr("This isn't a modpack Louhos can read.")); return; }
+    const auto [loader, loaderVersion] = packLoader(needs);
+    const Instance *have = m_store->find(j->id);
+    if (!have) return;
+    QString error;
+    const QVector<FileTask> tasks = packFiles(index, have->gameDir(), &error);
+    if (!error.isEmpty()) { fail(j, error); return; }
     m_loaders->resolve(loader, game, loaderVersion, this, [=, this](const QString &full) {
         if (*j->stop) return;
         const Instance *p = m_store->find(j->id);
@@ -233,6 +251,7 @@ void Packs::clean(const JobPtr &j)
     *j->stop = true;
     if (j->dl) j->dl.release()->deleteLater();
     if (j->temporary) QFile::remove(j->archive);
+    if (!j->staging.isEmpty()) QDir(j->staging).removeRecursively();
     m_jobs.remove(j->id);
 }
 
@@ -240,7 +259,13 @@ void Packs::fail(const JobPtr &j, const QString &why)
 {
     const Instance *i = m_store->find(j->id);
     const QString name = i ? i->name : QString();
+    const bool updating = !j->staging.isEmpty();
     clean(j);
+    if (updating) {
+        m_store->setState(j->id, QStringLiteral("idle"));
+        emit message(tr("%1 wasn't updated. %2").arg(name, why), true);
+        return;
+    }
     m_store->discard(j->id);
     emit message(tr("%1 wasn't added. %2").arg(name, why), true);
 }
@@ -256,10 +281,266 @@ bool Packs::cancel(const QString &id)
 {
     const JobPtr j = m_jobs.value(id);
     if (!j) return false;
+    if (!j->staging.isEmpty()) { // an update: the instance stays as it was
+        if (j->dl) j->dl->cancel();
+        clean(j);
+        m_store->setState(id, QStringLiteral("idle"));
+        return true;
+    }
     if (j->dl) j->dl->cancel();
     clean(j);
     m_store->discard(id); // a copy still running notices stop, and cleans up after itself
     return true;
+}
+
+// ---- Pictures
+
+void Packs::getPicture(const QString &instance, const QString &url)
+{
+    if (QUrl(url).scheme() != QLatin1String("https")) return;
+    QNetworkReply *r = m_net->get(Util::request(QUrl(url)));
+    connect(r, &QNetworkReply::finished, this, [this, r, instance] {
+        r->deleteLater();
+        const Instance *i = m_store->find(instance);
+        if (i && !i->pictureSet && r->error() == QNetworkReply::NoError) m_store->setPicture(instance, r->readAll());
+    });
+}
+
+void Packs::fetchPictures()
+{
+    QHash<QString, QStringList> want; // project -> instances
+    for (const QString &id : m_store->ids())
+        if (const Instance *i = m_store->find(id); i && !i->pack.isEmpty() && !i->pictureSet) want[i->pack] << id;
+    if (want.isEmpty()) return;
+    const QByteArray ids = QJsonDocument(QJsonArray::fromStringList(want.keys())).toJson(QJsonDocument::Compact).toPercentEncoding();
+    QNetworkReply *r = m_net->get(Util::request(QUrl(QStringLiteral("https://api.modrinth.com/v2/projects?ids=") + QString::fromLatin1(ids))));
+    connect(r, &QNetworkReply::finished, this, [this, r, want] {
+        r->deleteLater();
+        for (const QJsonValue &v : QJsonDocument::fromJson(r->readAll()).array())
+            for (const QString &i : want.value(v.toObject().value(QLatin1String("id")).toString()))
+                getPicture(i, v.toObject().value(QLatin1String("icon_url")).toString());
+    });
+}
+
+// ---- Updating a modpack
+
+void Packs::check(const QString &id)
+{
+    const Instance *i = m_store->find(id);
+    if (!i || i->pack.isEmpty() || m_checked.contains(id)) return;
+    m_checked.insert(id);
+    QNetworkReply *r = m_net->get(Util::request(QUrl(QStringLiteral("https://api.modrinth.com/v2/project/%1/version?include_changelog=false").arg(i->pack))));
+    connect(r, &QNetworkReply::finished, this, [this, r, id] {
+        r->deleteLater();
+        const Instance *i = m_store->find(id);
+        if (r->error() != QNetworkReply::NoError) m_checked.remove(id); // another time
+        if (!i || r->error() != QNetworkReply::NoError) return;
+        const QJsonArray all = QJsonDocument::fromJson(r->readAll()).array();
+        QString have;
+        QJsonArray stable;
+        for (const QJsonValue &v : all) {
+            if (v.toObject().value(QLatin1String("id")).toString() == i->packVersion) have = v.toObject().value(QLatin1String("date_published")).toString();
+            if (v.toObject().value(QLatin1String("version_type")).toString() == QLatin1String("release")) stable << v;
+        }
+        const QJsonObject best = Modrinth::newest(stable);
+        m_newer.remove(id);
+        if (!best.isEmpty() && best.value(QLatin1String("id")).toString() != i->packVersion && best.value(QLatin1String("date_published")).toString() > have)
+            m_newer.insert(id, { { "id", best.value(QLatin1String("id")).toString() }, { "name", best.value(QLatin1String("version_number")).toString() } });
+        emit newerChanged(id);
+    });
+}
+
+void Packs::update(const QString &id, const QString &version)
+{
+    const Instance *i = m_store->find(id);
+    if (!i || i->pack.isEmpty() || version == i->packVersion) return;
+    if (i->state != QLatin1String("idle")) { emit message(tr("Close %1 first.").arg(i->name), true); return; }
+    m_worlds->backupAll(id, tr("modpack update"), [this, id, version](bool ok) {
+        const Instance *i = m_store->find(id);
+        if (!ok || !i || i->state != QLatin1String("idle")) return;
+        auto j = std::make_shared<Job>();
+        j->id = id;
+        j->version = version;
+        j->staging = Util::path(QStringLiteral("instances/%1/.staging-pack").arg(id));
+        QDir(j->staging).removeRecursively();
+        m_jobs.insert(id, j);
+        startUpdate(j);
+    });
+}
+
+// Both the version it has and the new one are fetched: the difference between them is what the
+// modpack changed, and everything else in the folder is the player's.
+void Packs::startUpdate(const JobPtr &j)
+{
+    m_store->setState(j->id, QStringLiteral("preparing"), -1, tr("Getting the modpack"));
+    const QString old = m_store->find(j->id)->packVersion;
+    const QByteArray ids = QJsonDocument(QJsonArray{ old, j->version }).toJson(QJsonDocument::Compact).toPercentEncoding();
+    QNetworkReply *r = m_net->get(Util::request(QUrl(QStringLiteral("https://api.modrinth.com/v2/versions?ids=") + QString::fromLatin1(ids))));
+    connect(r, &QNetworkReply::finished, this, [this, r, j, old] {
+        r->deleteLater();
+        if (*j->stop) return;
+        if (r->error() != QNetworkReply::NoError) { fail(j, tr("Couldn't reach Modrinth: %1").arg(r->errorString())); return; }
+        QVector<FileTask> tasks;
+        for (const QJsonValue &v : QJsonDocument::fromJson(r->readAll()).array()) {
+            const QJsonObject f = Modrinth::mainFile(v.toObject());
+            const bool isOld = v.toObject().value(QLatin1String("id")).toString() == old;
+            FileTask t;
+            t.url = QUrl(f.value(QLatin1String("url")).toString());
+            t.sha1 = f.value(QLatin1String("hashes")).toObject().value(QLatin1String("sha1")).toString().toLower();
+            t.size = f.value(QLatin1String("size")).toInteger(-1);
+            t.path = j->staging + (isOld ? QStringLiteral("/old.mrpack") : QStringLiteral("/new.mrpack"));
+            if (t.url.scheme() == QLatin1String("https") && Util::isSha1(t.sha1)) tasks << t;
+        }
+        if (tasks.size() != 2) { fail(j, tr("Modrinth doesn't have the version it's on any more, so it can't tell what changed. Install the new one as another instance.")); return; }
+        j->dl = std::make_unique<Downloader>(m_net);
+        connect(j->dl.get(), &Downloader::failed, this, [this, j](const QString &m) { fail(j, m); });
+        connect(j->dl.get(), &Downloader::finished, this, [this, j] { planUpdate(j); });
+        j->dl->start(tasks);
+    });
+}
+
+void Packs::planUpdate(const JobPtr &j)
+{
+    m_store->setState(j->id, QStringLiteral("preparing"), -1, tr("Comparing the versions"));
+    QPointer<Packs> self(this);
+    const QString game = m_store->find(j->id)->gameDir();
+    QThreadPool::globalInstance()->start([self, j, game] {
+        const QString name = QStringLiteral("modrinth.index.json");
+        auto read = [&](const char *f) { return QJsonDocument::fromJson(Util::readZip(j->staging + QLatin1String(f), { name }).value(name)).object(); };
+        const QJsonObject before = read("/old.mrpack"), after = read("/new.mrpack");
+        QString error;
+        // Unpacked side by side, to compare with what's in the instance.
+        for (const char *which : { "old", "new" })
+            for (const QString &part : { QStringLiteral("overrides/"), QStringLiteral("client-overrides/") })
+                if (error.isEmpty())
+                    error = Util::extractZip(j->staging + u'/' + QLatin1String(which) + QStringLiteral(".mrpack"), [&](const QString &n) {
+                        return n.startsWith(part) ? Util::safeJoin(j->staging + u'/' + QLatin1String(which), n.mid(part.size())) : QString();
+                    });
+        QVector<FileTask> tasks;
+        if (error.isEmpty()) tasks = packFiles(after, j->staging + QStringLiteral("/files"), &error);
+        // Already there, as it is or switched off: nothing to fetch.
+        QVector<FileTask> need;
+        for (const FileTask &t : std::as_const(tasks)) {
+            const QString at = game + u'/' + QDir(j->staging + QStringLiteral("/files")).relativeFilePath(t.path);
+            if (Util::sha1OfFile(at) != t.sha1 && Util::sha1OfFile(at + QStringLiteral(".disabled")) != t.sha1) need << t;
+        }
+        QMetaObject::invokeMethod(qApp, [self, j, before, after, need, error] {
+            if (!self || *j->stop) return;
+            const QJsonObject deps = after.value(QLatin1String("dependencies")).toObject();
+            const QString version = deps.value(QLatin1String("minecraft")).toString();
+            if (!error.isEmpty() || version.isEmpty() || after.value(QLatin1String("formatVersion")).toInt() != 1) {
+                self->fail(j, error.isEmpty() ? tr("This isn't a modpack Louhos can read.") : error);
+                return;
+            }
+            const auto [loader, loaderVersion] = packLoader(deps);
+            self->m_loaders->resolve(loader, version, loaderVersion, self, [self, j, before, after, need, version, loader = loader](const QString &full) {
+                const Instance *i = self->m_store->find(j->id);
+                if (*j->stop || !i) return;
+                Instance to = *i;
+                to.version = version;
+                to.loader = loader;
+                to.loaderVersion = full;
+                if (need.isEmpty()) { self->applyUpdate(j, to, before, after); return; }
+                j->dl.release()->deleteLater(); // may be inside its own signal
+                j->dl = std::make_unique<Downloader>(self->m_net);
+                connect(j->dl.get(), &Downloader::failed, self, [self, j](const QString &m) { self->fail(j, m); });
+                connect(j->dl.get(), &Downloader::finished, self, [self, j, to, before, after] { self->applyUpdate(j, to, before, after); });
+                connect(j->dl.get(), &Downloader::progress, self, [self, j](qint64 d, qint64 n) {
+                    self->m_store->setState(j->id, QStringLiteral("preparing"), n > 0 ? double(d) / double(n) : -1, tr("Downloading %1 of %2").arg(Util::bytes(d), Util::bytes(n)));
+                });
+                j->dl->start(need);
+            });
+        }, Qt::QueuedConnection);
+    });
+}
+
+static QHash<QString, QString> hashes(const QString &root)
+{
+    QHash<QString, QString> out;
+    QDirIterator it(root, QDir::Files | QDir::Hidden, QDirIterator::Subdirectories);
+    while (it.hasNext()) { const QString f = it.next(); out.insert(QDir(root).relativeFilePath(f), Util::sha1OfFile(f)); }
+    return out;
+}
+
+static QString projectOf(const QUrl &u) // https://cdn.modrinth.com/data/<project>/versions/...
+{
+    return u.host() == QLatin1String("cdn.modrinth.com") && u.path().startsWith(QLatin1String("/data/")) ? u.path().section(u'/', 2, 2) : QString();
+}
+
+void Packs::applyUpdate(const JobPtr &j, const Instance &to, const QJsonObject &oldIndex, const QJsonObject &newIndex)
+{
+    m_store->setState(j->id, QStringLiteral("preparing"), -1, tr("Putting it in place"));
+    // From here on it's quick, and stopping halfway would leave a mix. So it can't be cancelled.
+    m_jobs.remove(j->id);
+    QPointer<Packs> self(this);
+    QThreadPool::globalInstance()->start([self, j, to, oldIndex, newIndex, game = to.gameDir(), id = to.id] {
+        const QString off = QStringLiteral(".disabled"), files = j->staging + QStringLiteral("/files");
+        QString ignored, wrong;
+        QHash<QString, QString> before, after;
+        QHash<QString, QString> project;
+        for (const FileTask &t : packFiles(oldIndex, files, &ignored)) before.insert(QDir(files).relativeFilePath(t.path), t.sha1);
+        for (const FileTask &t : packFiles(newIndex, files, &ignored)) {
+            const QString rel = QDir(files).relativeFilePath(t.path);
+            after.insert(rel, t.sha1);
+            project.insert(rel, projectOf(t.url));
+        }
+        QJsonObject idx = Content::readIndex(id);
+        QSet<QString> switchedOff; // projects
+        auto drop = [&](const QString &rel) {
+            for (const QString &p : { game + u'/' + rel, game + u'/' + rel + off }) {
+                if (!QFileInfo::exists(p)) continue;
+                const QString pid = idx.value(rel).toObject().value(QLatin1String("project")).toString();
+                if (p.endsWith(off) && !pid.isEmpty()) switchedOff.insert(pid);
+                Util::trash(p);
+            }
+            idx.remove(rel);
+        };
+        // Gone from the pack, or replaced: only if it's still the pack's own file.
+        for (auto it = before.begin(); it != before.end(); ++it) {
+            if (after.value(it.key()) == it.value()) continue;
+            const QString p = game + u'/' + it.key();
+            if (Util::sha1OfFile(p) == it.value() || Util::sha1OfFile(p + off) == it.value()) drop(it.key());
+        }
+        for (auto it = after.begin(); it != after.end(); ++it) {
+            const QString staged = files + u'/' + it.key(), p = game + u'/' + it.key(), pid = project.value(it.key());
+            // Another version of the same mod, updated by hand meanwhile: there can be only one.
+            if (!pid.isEmpty())
+                for (const QString &k : idx.keys())
+                    if (k != it.key() && idx.value(k).toObject().value(QLatin1String("project")).toString() == pid) drop(k);
+            if (!QFileInfo::exists(staged)) continue; // it was there already
+            if (QFileInfo::exists(p) || QFileInfo::exists(p + off)) drop(it.key());
+            QDir().mkpath(QFileInfo(p).path());
+            if (!QFile::rename(staged, switchedOff.contains(pid) ? p + off : p) && wrong.isEmpty()) wrong = it.key();
+        }
+        // Settings and the like. What the player changed or deleted stays that way.
+        int kept = 0;
+        const QHash<QString, QString> oldOver = hashes(j->staging + QStringLiteral("/old")), newOver = hashes(j->staging + QStringLiteral("/new"));
+        for (auto it = newOver.begin(); it != newOver.end(); ++it) {
+            if (oldOver.value(it.key()) == it.value()) continue; // the pack didn't change it
+            const QString p = game + u'/' + it.key();
+            const bool exists = QFileInfo::exists(p);
+            if (exists ? Util::sha1OfFile(p) != oldOver.value(it.key()) : oldOver.contains(it.key())) { kept += exists && Util::sha1OfFile(p) != it.value(); continue; }
+            QDir().mkpath(QFileInfo(p).path());
+            if (exists) QFile::remove(p);
+            if (!QFile::rename(j->staging + QStringLiteral("/new/") + it.key(), p) && wrong.isEmpty()) wrong = it.key();
+        }
+        for (auto it = oldOver.begin(); it != oldOver.end(); ++it)
+            if (!newOver.contains(it.key()) && Util::sha1OfFile(game + u'/' + it.key()) == it.value()) Util::trash(game + u'/' + it.key());
+        Util::writeJson(Content::indexFile(id), idx);
+        QMetaObject::invokeMethod(qApp, [self, j, to, kept, wrong] {
+            if (!self) return;
+            self->clean(j);
+            self->m_store->update(j->id, { { "version", to.version }, { "type", QStringLiteral("release") }, { "loader", to.loader },
+                                           { "loaderVersion", to.loaderVersion }, { "packVersion", j->version } });
+            self->m_store->setState(j->id, QStringLiteral("idle"));
+            self->m_newer.remove(j->id);
+            self->m_checked.remove(j->id);
+            emit self->newerChanged(j->id);
+            if (!wrong.isEmpty()) emit self->message(tr("%1 is updated, but %2 couldn't be written.").arg(to.name, wrong), true);
+            else emit self->message(kept == 0 ? tr("%1 is updated.").arg(to.name) : kept == 1 ? tr("%1 is updated. A settings file you had changed was kept.").arg(to.name)
+                                                                             : tr("%1 is updated. %2 settings files you had changed were kept.").arg(to.name).arg(kept), false);
+        }, Qt::QueuedConnection);
+    });
 }
 
 // ---- Other launchers
@@ -329,6 +610,11 @@ static bool prism(const QString &dir, Packs::Found &out)
     if (on("OverrideCommands")) i.wrapper = cfg.value(QStringLiteral("WrapperCommand"));
     if (on("OverrideWindow")) { i.width = cfg.value(QStringLiteral("MinecraftWinWidth")).toInt(); i.height = cfg.value(QStringLiteral("MinecraftWinHeight")).toInt(); }
     i.playSeconds = cfg.value(QStringLiteral("totalTimePlayed")).toLongLong();
+    if (on("ManagedPack") && cfg.value(QStringLiteral("ManagedPackType")) == QLatin1String("modrinth")) {
+        i.pack = cfg.value(QStringLiteral("ManagedPackID"));
+        i.packVersion = cfg.value(QStringLiteral("ManagedPackVersionID"));
+    }
+    out.picture = cfg.value(QStringLiteral("iconKey")); // turned into a file by whoever knows the launcher's folder
     if (const qint64 t = cfg.value(QStringLiteral("lastLaunchTime")).toLongLong()) i.lastPlayed = QDateTime::fromMSecsSinceEpoch(t).toUTC();
     return !i.version.isEmpty() && QFileInfo(out.folder).isDir();
 }
@@ -372,15 +658,28 @@ static void official(const QString &dir, const VersionList *versions, QVector<Pa
     }
 }
 
+// Prism keeps pictures by name in one folder. Its built-in ones aren't files, and stay behind.
+static void findPicture(Packs::Found &f, const QString &launcher)
+{
+    const QString key = f.picture;
+    f.picture.clear();
+    if (key.isEmpty() || key == QLatin1String("default") || key.contains(u'/')) return;
+    for (const char *ext : { "", ".png", ".webp", ".svg", ".jpg", ".jpeg", ".gif", ".ico" }) {
+        const QString p = launcher + QStringLiteral("/icons/") + key + QLatin1String(ext);
+        if (QFileInfo(p).isFile()) { f.picture = p; return; }
+    }
+}
+
 QVector<Packs::Found> Packs::readFolder(const QString &folder, const VersionList *versions)
 {
     QVector<Found> out;
     if (QFileInfo::exists(folder + QStringLiteral("/launcher_profiles.json"))) { official(folder, versions, out); return out; }
     Found one;
     one.launcher = QStringLiteral("Prism Launcher");
-    if (prism(folder, one)) return { one };
+    if (prism(folder, one)) { findPicture(one, QDir::cleanPath(folder + QStringLiteral("/../.."))); return { one }; }
     // The launcher's own folder, or the one its instances are in (which can be moved).
     QString inst = folder;
+    const QString launcher = QFileInfo(folder + QStringLiteral("/icons")).isDir() ? folder : QDir::cleanPath(folder + QStringLiteral("/.."));
     for (const char *cfg : { "prismlauncher.cfg", "multimc.cfg", "polymc.cfg" }) {
         if (!QFileInfo::exists(folder + u'/' + QLatin1String(cfg))) continue;
         const QString d = readCfg(folder + u'/' + QLatin1String(cfg)).value(QStringLiteral("InstanceDir"), QStringLiteral("instances"));
@@ -392,7 +691,7 @@ QVector<Packs::Found> Packs::readFolder(const QString &folder, const VersionList
     for (const QString &n : QDir(inst).entryList(QDir::Dirs | QDir::NoDotAndDotDot, QDir::Name | QDir::IgnoreCase)) {
         Found f;
         f.launcher = one.launcher;
-        if (prism(inst + u'/' + n, f)) out << f;
+        if (prism(inst + u'/' + n, f)) { findPicture(f, launcher); out << f; }
     }
     return out;
 }
@@ -442,7 +741,7 @@ QVariantList Packs::found() const
         QString line = QStringLiteral("Minecraft ") + f.instance.version;
         if (!f.instance.loader.isEmpty()) line += QStringLiteral(", %1 %2").arg(LoaderList::title(f.instance.loader), f.instance.loaderVersion);
         out << QVariantMap{ { "launcher", f.launcher }, { "name", f.instance.name }, { "line", line }, { "note", f.note }, { "folder", f.folder },
-                            { "icon", f.instance.icon }, { "colour", f.instance.colour }, { "imported", m_imported.contains(foundKey(f)) } };
+                            { "icon", f.instance.icon }, { "colour", f.instance.colour }, { "picture", f.picture }, { "imported", m_imported.contains(foundKey(f)) } };
     }
     return out;
 }
@@ -516,6 +815,7 @@ void Packs::import(int row)
     m_imported.insert(foundKey(f));
     emit foundChanged();
     m_store->setState(j->id, QStringLiteral("preparing"), -1, tr("Copying"));
+    if (QFile pic(f.picture); !f.picture.isEmpty() && pic.open(QIODevice::ReadOnly)) m_store->setPicture(j->id, pic.read(32 * 1024 * 1024));
     const Instance *made = m_store->find(j->id);
     QPointer<Packs> self(this);
     auto back = [this, key = foundKey(f)] { m_imported.remove(key); emit foundChanged(); };
