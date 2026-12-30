@@ -6,7 +6,7 @@ ApplicationWindow {
     id: win
     width: 1120
     height: 740
-    minimumWidth: 720
+    minimumWidth: 780
     minimumHeight: 560
     visible: true
     title: "Louhos"
@@ -37,7 +37,7 @@ ApplicationWindow {
     }
     Shortcut { sequence: "Ctrl+N"; onActivated: { win.page = "library"; newDialog.start() } }
     Shortcut { sequence: "Ctrl+,"; onActivated: win.page = "settings" }
-    Shortcut { sequence: "Escape"; enabled: win.openId !== "" && win.page === "library"; onActivated: win.openId = "" }
+    Shortcut { sequence: "Escape"; enabled: win.openId !== "" && win.page === "library"; onActivated: if (instancePage.browsing) instancePage.browsing = false; else win.openId = "" }
     Shortcut { sequence: "Ctrl+Q"; onActivated: win.close() }
 
     component RailItem: Item {
@@ -127,7 +127,7 @@ ApplicationWindow {
             opacity: win.page === "library" && !win.openId ? 1 : 0
             visible: opacity > 0
             PageFade on opacity {}
-            onOpened: id => win.openInstance(id, "log")
+            onOpened: id => win.openInstance(id)
             onNewWanted: newDialog.start()
             onSignInWanted: win.page = "accounts"
         }
@@ -164,7 +164,7 @@ ApplicationWindow {
         }
     }
 
-    NewInstanceDialog { id: newDialog; onCreated: id => win.openInstance(id, "log") }
+    NewInstanceDialog { id: newDialog; onCreated: id => win.openInstance(id, "mod") }
 
     Dialog_ {
         id: confirm

@@ -23,6 +23,11 @@ QtObject {
     readonly property string signOut:  g(0xF0343)
     readonly property string pencil:   g(0xF03EB)
 
+    readonly property string puzzle:   g(0xF0431)
+    readonly property string brush:    g(0xF00E3)
+    readonly property string shader:   g(0xF00E0)
+    readonly property string web:      g(0xF03CC)
+
     // What an instance can look like
     readonly property var art: [0xF08B7, 0xF04E5, 0xF01A7, 0xF0531, 0xF011A, 0xF024A, 0xF0238, 0xF0463, 0xF01C8, 0xF018B,
                                 0xF0CC6, 0xF023A, 0xF07DF, 0xF0594, 0xF0717, 0xF0498].map(c => g(c))

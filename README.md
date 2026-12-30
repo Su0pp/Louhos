@@ -22,8 +22,12 @@ account that owns Minecraft: Java Edition. Without one, only Minecraft's own dem
 
 - Separate instances, each with its own Minecraft version, worlds and settings
 - Releases, snapshots, and the old alpha and beta versions from Mojang's version list
+- Fabric, NeoForge, Forge (Minecraft 1.7.2 and newer) and Quilt, in the version you pick
+- Mods, resource packs and shaders from [Modrinth](https://modrinth.com), showing only what fits the instance and
+  installing the other mods they need
+- Turning mods off and on, removing them, and dropping in files of your own, which are looked up on Modrinth by checksum
 - The Java version each Minecraft version asks for, downloaded from Mojang
-- Every downloaded game file checked against its published checksum, and a repair button that checks them again
+- Every downloaded game file checked against its published checksum where there is one, and a repair button that checks them again
 - Sign-in with Microsoft in your browser, with more than one account
 - Memory, window size, Java arguments, wrapper command (such as `gamemoderun`) and Java for each instance
 - The game's log, playtime, and starting offline once a version is installed and you have signed in
@@ -31,7 +35,7 @@ account that owns Minecraft: Java Edition. Without one, only Minecraft's own dem
 ## Roadmap
 
 - [x] **1. The basics:** instances, downloads, Java, Microsoft sign-in
-- [ ] **2. Mods:** Fabric, NeoForge, Forge and Quilt; finding and installing mods, shaders and resource packs
+- [x] **2. Mods:** Fabric, NeoForge, Forge and Quilt; finding and installing mods, shaders and resource packs
       from Modrinth, with the other mods they need
 - [ ] **3. Modpacks:** installing them from Modrinth, updating mods, importing instances from Prism Launcher
       and the official launcher
@@ -47,7 +51,8 @@ permission, Xbox Live sign-in (`XboxLive.signin`), and for staying signed in (`o
 2. read your Minecraft profile (player name and ID), which also shows whether the account owns the game
 
 The sign-in is kept in your desktop's keyring, or in a file only you can read if there is no keyring. It is sent
-only to Microsoft, Xbox Live and Minecraft services. Louhos has no server of its own and collects no data.
+only to Microsoft, Xbox Live and Minecraft services. Louhos has no server of its own and collects no data. Mod
+searches go to Modrinth without your account.
 Signing out in Louhos deletes it from your computer. You can also remove Louhos' access at
 [account.live.com/consent/Manage](https://account.live.com/consent/Manage).
 
@@ -58,6 +63,7 @@ Signing out in Louhos deletes it from your computer. You can also remove Louhos'
 | Qt 6.4 or newer | `qt6-base qt6-declarative` | `qt6-base-dev qt6-declarative-dev` and the `qml6-module-qtquick*` modules below |
 | libarchive | `libarchive` | `libarchive-dev` |
 | libsecret (optional) | `libsecret` | `libsecret-1-dev` |
+| Qt image formats (optional, for mod pictures in WebP) | `qt6-imageformats` | `qt6-image-formats-plugins` |
 | CMake 3.21+, a C++20 compiler, pkg-config | `cmake base-devel` | `cmake build-essential pkg-config` |
 
 On Ubuntu, running it also needs `qml6-module-qtquick qml6-module-qtquick-window qml6-module-qtquick-controls
@@ -86,7 +92,7 @@ sudo cmake --install build      # install it
 | Path | Contents |
 |---|---|
 | `~/.local/share/louhos/instances/` | Your instances. The game's folder is `minecraft/` inside each one |
-| `~/.local/share/louhos/{versions,libraries,assets,java}/` | Downloaded files, shared by all instances |
+| `~/.local/share/louhos/{versions,loaders,libraries,assets,java}/` | Downloaded files, shared by all instances |
 | `~/.config/louhos/louhos.conf` | Settings |
 
 `LOUHOS_DATA_DIR` moves the first two somewhere else.

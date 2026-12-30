@@ -1,0 +1,87 @@
+#pragma once
+#include "downloader.h"
+#include <QAbstractListModel>
+#include <QJsonArray>
+#include <QJsonObject>
+#include <QSet>
+#include <QTimer>
+#include <functional>
+#include <memory>
+#include <qqmlregistration.h>
+
+class Content;
+class InstanceStore;
+
+// Searching Modrinth for things that fit an instance, and installing them with what they need.
+class Modrinth : public QAbstractListModel
+{
+    Q_OBJECT
+    QML_ELEMENT
+    QML_UNCREATABLE("Core.modrinth")
+    Q_PROPERTY(QString query READ query WRITE setQuery NOTIFY queryChanged)
+    Q_PROPERTY(bool busy READ busy NOTIFY stateChanged)
+    Q_PROPERTY(QString error READ error NOTIFY stateChanged)
+    Q_PROPERTY(int count READ count NOTIFY stateChanged)
+    Q_PROPERTY(bool more READ more NOTIFY stateChanged)
+public:
+    Modrinth(QNetworkAccessManager *net, InstanceStore *store, Content *content, QObject *parent = nullptr);
+
+    int rowCount(const QModelIndex &p = {}) const override { return p.isValid() ? 0 : int(m_hits.size()); }
+    QVariant data(const QModelIndex &i, int role) const override;
+    QHash<int, QByteArray> roleNames() const override;
+    int count() const { return int(m_hits.size()); }
+    QString query() const { return m_query; }
+    void setQuery(const QString &q);
+    bool busy() const { return m_reply; }
+    QString error() const { return m_error; }
+    bool more() const { return m_hits.size() < m_total; }
+
+    // Starts looking for things of this kind (mod, resourcepack, shader) that fit the instance.
+    Q_INVOKABLE void open(const QString &instance, const QString &kind);
+    Q_INVOKABLE void loadMore();
+    Q_INVOKABLE void retry() { search(true); }
+    Q_INVOKABLE void install(const QString &project);
+    Q_INVOKABLE void openPage(const QString &project) const;
+
+    static QStringList loadersFor(const QString &kind, const QString &loader);
+    static QJsonObject newest(const QJsonArray &versions); // newest release, else the newest there is
+    static QJsonObject mainFile(const QJsonObject &version);
+
+signals:
+    void queryChanged();
+    void stateChanged();
+    void message(const QString &text, bool error);
+
+private:
+    struct Hit { QString id, slug, title, text, author, icon; qint64 downloads = 0; };
+    struct Want { QString project, version; };
+    struct Job {
+        QString instance, kind, project, game;
+        QStringList loaders;
+        QVector<Want> queue;
+        QSet<QString> have;
+        QVector<QJsonObject> versions;
+        std::unique_ptr<Downloader> dl;
+    };
+    using JobPtr = std::shared_ptr<Job>;
+    using Reply = std::function<void(const QJsonDocument &, int status, const QString &error)>;
+
+    void search(bool fresh);
+    void get(const QString &path, const QList<QPair<QString, QString>> &query, const Reply &then);
+    void step(const JobPtr &j);
+    void take(const JobPtr &j, const QJsonObject &version);
+    void fetch(const JobPtr &j);
+    void end(const JobPtr &j, const QString &error, const QString &done = {});
+    void touch();
+
+    QNetworkAccessManager *m_net;
+    InstanceStore *m_store;
+    Content *m_content;
+    QString m_instance, m_kind = QStringLiteral("mod"), m_query, m_error;
+    QVector<Hit> m_hits;
+    int m_total = 0;
+    QNetworkReply *m_reply = nullptr;
+    QTimer m_typing;
+    QHash<QString, JobPtr> m_jobs; // instance/project
+    QSet<QString> m_installed;
+};

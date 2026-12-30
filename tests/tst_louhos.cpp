@@ -43,7 +43,9 @@ class Tst : public QObject
     // "Java" is a script that prints how it was started.
     static QByteArray script()
     {
-        return "#!/bin/sh\npwd\nfor a in \"$@\"; do echo \"arg:$a\"; done\n"
+        return "#!/bin/sh\n"
+               // A mod loader's patching program: patch.Main --out FILE --side SIDE
+               "if [ \"$3\" = patch.Main ]; then [ -f \"$0.broken\" ] && exit 1; mkdir -p \"$(dirname \"$5\")\"; printf \"patched $7\" > \"$5\"; exit 0; fi\npwd\nfor a in \"$@\"; do echo \"arg:$a\"; done\n"
                "echo '<log4j:Event logger=\"x\" timestamp=\"1700000000000\" level=\"WARN\" thread=\"main\">'\n"
                "echo '<log4j:Message><![CDATA[careful <now>]]></log4j:Message></log4j:Event>'\n"
                "[ -f slow ] && sleep 30\n[ -f crash ] && exit 3\nexit 0\n";
@@ -148,6 +150,7 @@ class Tst : public QObject
 private slots:
     void initTestCase()
     {
+        qputenv("HOME", m_dir.path().toUtf8()); // settings and Trash stay in here too
         qputenv("LOUHOS_DATA_DIR", m_dir.path().toUtf8() + "/data");
         qputenv("LOUHOS_TEST_SERVER", m_net.url().toUtf8());
         qputenv("LOUHOS_NO_KEYRING", "1");
@@ -239,6 +242,241 @@ private slots:
         QVERIFY(QFileInfo::exists(Util::path("assets/virtual/legacy/sounds/ding.ogg")));
         QVERIFY(lines(id).contains("arg:" + Util::path("assets/virtual/legacy")));
         QVERIFY(lines(id).contains("arg:--demo"));
+    }
+
+    void versionNumbers()
+    {
+        using Util::compareVersions;
+        QVERIFY(compareVersions("0.20.0-beta.9", "0.24.0") < 0);
+        QVERIFY(compareVersions("0.20.0-beta.9", "0.20.0") < 0);
+        QVERIFY(compareVersions("0.20.0-beta.10", "0.20.0-beta.9") > 0);
+        QVERIFY(compareVersions("1.21.11", "1.21.9") > 0);
+        QVERIFY(compareVersions("26.3.0.101", "26.3.0.75-beta") > 0);
+        QVERIFY(compareVersions("1.21", "1.21.1") < 0);
+        QCOMPARE(compareVersions("1.7.10", "1.7.10"), 0);
+        const QHash<QString, QString> neo{ { "26.3.0.101", "26.3" }, { "26.1.2.71", "26.1.2" }, { "26.1.0.1-beta", "26.1" }, { "21.1.269", "1.21.1" },
+                                           { "21.0.5-beta", "1.21" }, { "20.2.88", "1.20.2" }, { "26.1.0.0-alpha.2+snapshot-1", "26.1-snapshot-1" }, { "0.25w14craftmine.1-beta", "" } };
+        for (auto it = neo.begin(); it != neo.end(); ++it) QCOMPARE(LoaderList::neoForgeGame(it.key()), it.value());
+
+        const QByteArray forge = StandIn::json({ { "1.7.10", A{ "1.7.10-10.13.0.1150", "1.7.10-10.13.4.1614-1.7.10" } }, { "1.5.2", A{ "1.5.2-7.8.1.738" } } });
+        const auto f = LoaderList::parse("forge", "1.7.10", forge, StandIn::json({ { "promos", O{ { "1.7.10-recommended", "10.13.4.1614" } } } }));
+        QCOMPARE(f.first().version, QString("10.13.4.1614-1.7.10"));
+        QVERIFY(f.first().stable && !f.last().stable);
+        QVERIFY(LoaderList::parse("forge", "1.5.2", forge).isEmpty());
+        // Quilt's list comes unsorted
+        const QByteArray q = QJsonDocument(A{ O{ { "loader", O{ { "version", "0.20.0-beta.9" } } } }, O{ { "loader", O{ { "version", "0.24.0" } } } } }).toJson();
+        QCOMPARE(LoaderList::parse("quilt", "26.3", q).first().version, QString("0.24.0"));
+    }
+
+    void mavenAndMerging()
+    {
+        QCOMPARE(McVersion::mavenPath("org.a.b:c:1.0"), QString("org/a/b/c/1.0/c-1.0.jar"));
+        QCOMPARE(McVersion::mavenPath("a:b:1:client@lzma"), QString("a/b/1/b-1-client.lzma"));
+        QCOMPARE(McVersion::mavenPath("nonsense"), QString());
+        // Fabric on a version that lists its arguments the old way
+        const O old{ { "id", "1.12.2" }, { "mainClass", "Old" }, { "minecraftArguments", "--username ${auth_player_name}" },
+                     { "libraries", A{ O{ { "name", "org.ow2.asm:asm:5.0" } }, O{ { "name", "x:y:1" } } } } };
+        const O fab{ { "id", "fab" }, { "mainClass", "Knot" }, { "arguments", O{ { "game", A{} }, { "jvm", A{ "-Dfab= x " } } } },
+                     { "libraries", A{ O{ { "name", "org.ow2.asm:asm:9.10" } } } } };
+        const O m = McVersion::merged(old, fab);
+        QCOMPARE(m.value("libraries").toArray().size(), 2); // one asm, the loader's
+        McVersion::Launch l;
+        l.playerName = "P";
+        l.demo = true;
+        l.classpath = QStringList{ "a", "b" };
+        const QStringList a = McVersion::arguments(m, l);
+        QCOMPARE(a.mid(1), QStringList({ "-Djava.library.path=", "-cp", "a:b", "-Dfab= x ", "Knot", "--username", "P", "--demo" }));
+    }
+
+    void fabric()
+    {
+        m_net.files["/meta.fabricmc.net/v2/versions/loader/26.3"] = QJsonDocument(A{ O{ { "loader", O{ { "version", "0.20.1" }, { "stable", true } } } } }).toJson();
+        m_net.files["/meta.fabricmc.net/v2/versions/loader/26.3/0.20.1/profile/json"] = StandIn::json({
+            { "id", "fabric-loader-0.20.1-26.3" }, { "inheritsFrom", "26.3" }, { "mainClass", "Knot" },
+            { "arguments", O{ { "game", A{} }, { "jvm", A{ "-DFabricMcEmu= net.minecraft.client.main.Main " } } } },
+            { "libraries", A{ O{ { "name", "net.fabricmc:fabric-loader:0.20.1" }, { "url", "https://maven.fabricmc.net/" } } } } });
+        const QString jar = "/maven.fabricmc.net/net/fabricmc/fabric-loader/0.20.1/fabric-loader-0.20.1.jar";
+        m_net.files[jar] = "the loader";
+        m_net.files[jar + ".sha1"] = StandIn::sha1("the loader").toLatin1();
+        m_net.damaged[jar] = 1; // noticed through the .sha1 file
+        LoaderList *l = m_core->loaders();
+        l->look("fabric", "26.3");
+        QTRY_COMPARE(l->best(), QString("0.20.1"));
+        l->look("fabric", "b1.7.3");
+        QTRY_VERIFY(l->error().contains("no Fabric for Minecraft b1.7.3"));
+
+        const QString id = m_core->instances()->create("Modded", "26.3", "release", 0, "blue", "fabric", "0.20.1");
+        QSignalSpy msg(m_core, &Core::message);
+        playToEnd(id);
+        QVERIFY2(msg.isEmpty(), msg.isEmpty() ? "" : qPrintable(msg.first().first().toString()));
+        const QStringList a = lines(id);
+        QVERIFY(a.contains("arg:Knot"));
+        QVERIFY(a.contains("arg:-DFabricMcEmu= net.minecraft.client.main.Main "));
+        const QString cp = a.filter("fabric-loader-0.20.1.jar").first();
+        QVERIFY(cp.startsWith("arg:" + Util::path("libraries/net/fabricmc/")) && cp.endsWith("/loaders/fabric/26.3-0.20.1/fabric-loader-0.20.1-26.3.jar"));
+        QCOMPARE(m_net.hits.value(jar), 2);
+    }
+
+    void forge()
+    {
+        const QByteArray tool = zip({ { "META-INF/MANIFEST.MF", "Manifest-Version: 1.0\r\nMain-Class: patch.\r\n Main\r\n" } });
+        O toolLib = m_net.add("maven.neoforged.net/releases/t/tool/1/tool-1.jar", tool);
+        toolLib.insert("path", "t/tool/1/tool-1.jar");
+        const O version{ { "id", "neoforge-26.3.0.101" }, { "inheritsFrom", "26.3" }, { "mainClass", "Neo" },
+                         { "arguments", O{ { "game", A{ "--fml", "x" } }, { "jvm", A{ "-DignoreList=${version_name}.jar", "-Dlibs=${library_directory}" } } } },
+                         { "libraries", A{ O{ { "name", "n:made:1:client" }, { "downloads", O{ { "artifact", O{ { "path", "n/made/1/made-1-client.jar" }, { "url", "" } } } } } },
+                                           O{ { "name", "n:inside:1" }, { "downloads", O{ { "artifact", O{ { "path", "n/inside/1/inside-1.jar" }, { "url", "" } } } } } } } } };
+        const O profile{ { "minecraft", "26.3" }, { "libraries", A{ O{ { "name", "t:tool:1" }, { "downloads", O{ { "artifact", toolLib } } } } } },
+                         { "data", O{ { "MADE", O{ { "client", "[n:made:1:client]" } } }, { "SUM", O{ { "client", "'" + StandIn::sha1("patched client") + "'" } } },
+                                      { "PATCH", O{ { "client", "/data/client.lzma" } } } } },
+                         { "processors", A{ O{ { "sides", A{ "server" } }, { "jar", "gone:gone:1" } },
+                                            O{ { "jar", "t:tool:1" }, { "classpath", A{} }, { "args", A{ "--out", "{MADE}", "--side", "{SIDE}", "--patch", "{PATCH}" } },
+                                               { "outputs", O{ { "{MADE}", "{SUM}" } } } } } } };
+        const QString jar = "/maven.neoforged.net/releases/net/neoforged/neoforge/26.3.0.101/neoforge-26.3.0.101-installer.jar";
+        m_net.files[jar] = zip({ { "install_profile.json", StandIn::json(profile) }, { "version.json", StandIn::json(version) }, { "data/client.lzma", "p" },
+                                 { "maven/n/inside/1/inside-1.jar", "inside" }, { "maven/../../../../bad.jar", "no" } });
+        const QString id = m_core->instances()->create("Neo", "26.3", "release", 0, "blue", "neoforge", "26.3.0.101");
+        const QString java = Util::path("java/java-runtime-test/bin/java");
+
+        QVERIFY(Util::writeFile(java + ".broken", "x")); // the program fails: says so, starts nothing
+        QSignalSpy msg(m_core, &Core::message);
+        playToEnd(id);
+        QCOMPARE(msg.size(), 1);
+        QVERIFY(msg.first().first().toString().contains("Setting up NeoForge failed"));
+        QFile::remove(java + ".broken");
+        msg.clear();
+
+        playToEnd(id);
+        QVERIFY2(msg.isEmpty(), msg.isEmpty() ? "" : qPrintable(msg.first().first().toString()));
+        QCOMPARE(Util::sha1OfFile(Util::path("libraries/n/made/1/made-1-client.jar")), StandIn::sha1("patched client"));
+        QVERIFY(QFileInfo::exists(Util::path("libraries/n/inside/1/inside-1.jar")));
+        QVERIFY(QDir(m_dir.path()).entryList({ "bad.jar" }).isEmpty() && !QFileInfo::exists(Util::path("bad.jar")));
+        const QStringList a = lines(id);
+        QVERIFY(a.contains("arg:-DignoreList=neoforge-26.3.0.101.jar"));
+        QVERIFY(a.contains("arg:-Dlibs=" + Util::path("libraries")));
+        QVERIFY(a.filter("made-1-client.jar").first().endsWith("/neoforge-26.3.0.101.jar"));
+        QVERIFY(a.filter("tool-1.jar").isEmpty());
+
+        // Something it made went missing: made again. And repair goes through all of it.
+        QFile::remove(Util::path("libraries/n/made/1/made-1-client.jar"));
+        playToEnd(id);
+        QVERIFY(QFileInfo::exists(Util::path("libraries/n/made/1/made-1-client.jar")));
+        m_core->repair(id);
+        waitFor(id, "idle");
+        QCOMPARE(msg.size(), 1);
+        QCOMPARE(msg.first().at(1).toBool(), false);
+    }
+
+    void oldForge()
+    {
+        const O info{ { "id", "1.5.2-Forge" }, { "mainClass", "launchwrapper" }, { "minecraftArguments", "--username ${auth_player_name} --tweakClass FML" },
+                      { "libraries", A{ O{ { "name", "net.minecraftforge:forge:1.5.2-7" }, { "url", "http://files.minecraftforge.net/maven/" } },
+                                        O{ { "name", "s:scala:1" }, { "url", "http://files.minecraftforge.net/maven/" } },
+                                        O{ { "name", "s:server:1" }, { "clientreq", false } } } } };
+        m_net.files["/repo1.maven.org/maven2/s/scala/1/scala-1.jar"] = "scala"; // not on Forge's server any more
+        m_net.files["/maven.minecraftforge.net/net/minecraftforge/forge/1.5.2-7/forge-1.5.2-7-installer.jar"] = zip({
+            { "install_profile.json", StandIn::json({ { "install", O{ { "filePath", "forge-universal.jar" }, { "path", "net.minecraftforge:forge:1.5.2-7" } } }, { "versionInfo", info } }) },
+            { "forge-universal.jar", "universal" } });
+        const QString id = m_core->instances()->create("Old forge", "1.5.2", "release", 0, "blue", "forge", "7");
+        QSignalSpy msg(m_core, &Core::message);
+        playToEnd(id);
+        QVERIFY2(msg.isEmpty(), msg.isEmpty() ? "" : qPrintable(msg.first().first().toString()));
+        QVERIFY(lines(id).contains("arg:--tweakClass"));
+        QVERIFY(lines(id).contains("arg:--demo"));
+        const QString cp = lines(id).filter("scala-1.jar").first();
+        QVERIFY(cp.contains("forge-1.5.2-7.jar") && !cp.contains("server-1.jar"));
+    }
+
+    void modrinth()
+    {
+        auto version = [this](const QString &project, const QString &ver, const QString &type, const A &deps) {
+            const QByteArray jar = zip({ { "fabric.mod.json", StandIn::json({ { "id", project.toLower() }, { "name", project }, { "version", ver } }) } });
+            const O f = m_net.add("cdn.modrinth.com/" + project + "-" + ver + ".jar", jar);
+            return O{ { "id", project + ver }, { "project_id", project }, { "version_number", ver }, { "version_type", type }, { "date_published", "2026-0" + ver },
+                      { "dependencies", deps }, { "files", A{ O{ { "url", f.value("url") }, { "filename", project + "-" + ver + ".jar" }, { "primary", true }, { "size", f.value("size") },
+                                                                { "hashes", O{ { "sha1", f.value("sha1") } } } } } } };
+        };
+        const A needsApi{ O{ { "project_id", "API" }, { "dependency_type", "required" } }, O{ { "project_id", "NO" }, { "dependency_type", "optional" } } };
+        auto arr = [](const A &a) { return QJsonDocument(a).toJson(); };
+        const O map = version("Map", "1", "release", needsApi), api = version("API", "1", "release", {});
+        m_net.files["/api.modrinth.com/v2/project/Map/version"] = arr({ version("Map", "3", "beta", {}), map });
+        m_net.files["/api.modrinth.com/v2/project/API/version"] = arr({ api });
+        m_net.files["/api.modrinth.com/v2/project/Lonely/version"] = arr({ version("Lonely", "1", "release", { O{ { "project_id", "Old" }, { "dependency_type", "required" } } }) });
+        m_net.files["/api.modrinth.com/v2/project/Old/version"] = "[]";
+        m_net.files["/api.modrinth.com/v2/project/Old"] = "{\"title\":\"Old Library\"}";
+        m_net.files["/api.modrinth.com/v2/projects"] = arr({ O{ { "id", "Map" }, { "title", "Big Map" }, { "project_type", "mod" } }, O{ { "id", "API" }, { "title", "The API" }, { "project_type", "mod" } } });
+        QByteArray asked;
+        m_net.handlers["/api.modrinth.com/v2/search"] = [&](const QByteArray &h, const QByteArray &) {
+            asked = QByteArray::fromPercentEncoding(h.split('\n').first());
+            return StandIn::Answer{ 200, StandIn::json({ { "total_hits", 1 }, { "hits", A{ O{ { "project_id", "Map" }, { "title", "Big Map" } } } } }) };
+        };
+        Modrinth *m = m_core->modrinth();
+        Content *c = m_core->content();
+        QSignalSpy msg(m_core, &Core::message);
+        c->setInstance("modded");
+        m->open("modded", "mod");
+        QTRY_COMPARE(m->count(), 1);
+        QVERIFY2(asked.contains("[[\"project_type:mod\"],[\"versions:26.3\"],[\"categories:fabric\"]]"), asked);
+        const QModelIndex hit = m->index(0);
+        const int progress = Qt::UserRole + 6;
+        m->install("Map");
+        QCOMPARE(m->data(hit, progress).toString(), QString("installing"));
+        QTRY_COMPARE(msg.size(), 1);
+        QCOMPARE(msg.first().first().toString(), QString("Big Map is installed, with one other it needs."));
+        QTRY_COMPARE(c->count(), 2);
+        QCOMPARE(m->data(hit, progress).toString(), QString("installed"));
+        QCOMPARE(c->data(c->index(0), Qt::UserRole + 2).toString(), QString("Big Map"));
+        QCOMPARE(c->data(c->index(0), Qt::UserRole + 3).toString(), QString("1")); // the release, not the newer beta
+
+        // Off and on again
+        c->setEnabled("Map-1.jar", false);
+        const QString mods = m_core->instances()->find("modded")->gameDir() + "/mods/";
+        QVERIFY(QFileInfo::exists(mods + "Map-1.jar.disabled") && !QFileInfo::exists(mods + "Map-1.jar"));
+        QTRY_COMPARE(c->data(c->index(0), Qt::UserRole + 1).toBool(), false);
+        QCOMPARE(c->data(c->index(0), Qt::UserRole + 2).toString(), QString("Big Map"));
+        c->setEnabled("Map-1.jar.disabled", true);
+        QTRY_COMPARE(c->data(c->index(0), Qt::UserRole + 1).toBool(), true);
+
+        // Something it needs doesn't exist for this version: nothing is left behind
+        msg.clear();
+        m->install("Lonely");
+        QTRY_COMPARE(msg.size(), 1);
+        QVERIFY2(msg.first().first().toString().contains("Old Library"), qPrintable(msg.first().first().toString()));
+        QCOMPARE(QDir(mods).entryList(QDir::Files).size(), 2);
+
+        // Removing what another one needs says so
+        msg.clear();
+        c->remove("API-1.jar");
+        QTRY_COMPARE(msg.size(), 1);
+        QVERIFY2(msg.first().first().toString().contains("needed by Big Map"), qPrintable(msg.first().first().toString()));
+        QVERIFY(QFileInfo::exists(m_dir.path() + "/.qttest/share/Trash/files/API-1.jar")); // the Trash, not wherever this runs
+        QVERIFY(!QFileInfo::exists("files/API-1.jar"));
+        QTRY_COMPARE(c->count(), 1);
+
+        // Put in by hand: noticed by itself, and recognised by its checksum
+        const QByteArray jar = m_net.files.value("/cdn.modrinth.com/API-1.jar");
+        m_net.handlers["/api.modrinth.com/v2/version_files"] = [&](const QByteArray &, const QByteArray &b) {
+            return b.contains(StandIn::sha1(jar).toLatin1()) ? StandIn::Answer{ 200, StandIn::json({ { StandIn::sha1(jar), api } }) } : StandIn::Answer{ 200, "{}" };
+        };
+        QVERIFY(Util::writeFile(mods + "renamed.jar", jar));
+        QTRY_COMPARE(c->count(), 2);
+        QTRY_COMPARE(c->data(c->index(1), Qt::UserRole + 2).toString(), QString("The API"));
+        QVERIFY(Content::installedProjects("modded").contains("API"));
+        m_net.handlers.remove("/api.modrinth.com/v2/search");
+    }
+
+    void readingJars()
+    {
+        const QString f = m_dir.path() + "/x.jar";
+        Util::writeFile(f, zip({ { "META-INF/neoforge.mods.toml", "modLoader=\"javafml\"\n[[mods]]\nmodId = \"jei\"\nversion=\"${file.jarVersion}\"\ndisplayName='Just Enough'\n[[dependencies.jei]]\nmodId=\"neoforge\"\n" },
+                                 { "META-INF/MANIFEST.MF", "Implementation-Version: 9.1\r\n" } }));
+        Content::Item i = Content::read(f, "mod");
+        QCOMPARE(i.modId + i.name + i.version, QString("jeiJust Enough9.1"));
+        Util::writeFile(f, zip({ { "fabric.mod.json", "{\"id\":\"a\",\"name\":\"A\",\"version\":\"2\",\"description\":\"two\nlines\"}" } }));
+        i = Content::read(f, "mod");
+        QCOMPARE(i.modId + i.name + i.version, QString("aA2"));
+        Util::writeFile(f, "not a jar");
+        QCOMPARE(Content::read(f, "mod").name, QString("x"));
     }
 
     void repairFixesDamage()
@@ -399,6 +637,10 @@ private slots:
         playToEnd("survival-world");
         QVERIFY2(msg.isEmpty(), msg.isEmpty() ? "" : qPrintable(msg.first().first().toString()));
         QVERIFY(lines("survival-world").contains("arg:--demo"));
+        for (const char *id : { "modded", "neo", "old-forge" }) { // mod loaders too
+            playToEnd(id);
+            QVERIFY2(msg.isEmpty(), msg.isEmpty() ? "" : qPrintable(msg.first().first().toString()));
+        }
     }
 };
 

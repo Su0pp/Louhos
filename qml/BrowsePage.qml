@@ -1,0 +1,107 @@
+import QtQuick
+import QtQuick.Controls
+import Louhos
+
+// Modrinth, showing only what fits the instance.
+Item {
+    id: root
+    property var game: ({})
+    property string kind: "mod"
+    signal back
+    readonly property var store: Core.modrinth
+
+    function start(k) { kind = k; store.open(game.instanceId, k); list.contentY = 0; search.forceActiveFocus() }
+
+    IconButton { id: backButton; x: 18; y: 18; icon: Icons.back; tip: qsTr("Back"); onClicked: root.back() }
+    Column {
+        anchors { left: backButton.right; leftMargin: 10; verticalCenter: backButton.verticalCenter }
+        spacing: 1
+        Label { text: root.kind === "mod" ? qsTr("Add mods") : root.kind === "shader" ? qsTr("Add shaders") : qsTr("Add resource packs"); font.pixelSize: 18; font.weight: Font.Medium }
+        Label {
+            font.pixelSize: Theme.textSm
+            color: Theme.textVariant
+            text: qsTr("For %1: Minecraft %2%3").arg(root.game.name || "").arg(root.game.version || "").arg(root.kind === "mod" && root.game.loader ? ", " + Core.loaders.title(root.game.loader) : "")
+        }
+    }
+    Field {
+        id: search
+        anchors { left: parent.left; right: parent.right; top: backButton.bottom; margins: 28; topMargin: 14 }
+        icon: Icons.search
+        placeholderText: qsTr("Search Modrinth")
+        onTextEdited: root.store.query = text
+        Connections { target: root.store; function onQueryChanged() { if (search.text !== root.store.query) search.text = root.store.query } }
+    }
+    ListView {
+        id: list
+        anchors { left: search.left; right: parent.right; rightMargin: 28; top: search.bottom; topMargin: 14; bottom: parent.bottom }
+        clip: true
+        interactive: false
+        boundsBehavior: Flickable.StopAtBounds
+        spacing: 6
+        bottomMargin: 24
+        model: root.store
+        ScrollBar.vertical: ScrollBarM3 {}
+        WheelScroller { flick: list }
+        onContentYChanged: if (contentY > contentHeight - height * 2) root.store.loadMore()
+        delegate: Rectangle {
+            id: row
+            required property string project
+            required property string title
+            required property string text
+            required property string author
+            required property string icon
+            required property var downloads
+            required property string progress
+            width: list.width
+            height: 88
+            radius: Theme.radiusLgx
+            color: hover.hovered ? Theme.surfaceContainer : Theme.surfaceContainerLow
+            Behavior on color { ColorAnimation { duration: Theme.durEffects } }
+            HoverHandler { id: hover }
+            ProjectIcon { id: pic; x: 16; width: 56; height: 56; anchors.verticalCenter: parent.verticalCenter; source: row.icon; kind: root.kind; surround: row.color }
+            Column {
+                anchors { left: pic.right; leftMargin: 16; right: buttons.left; rightMargin: 14; verticalCenter: parent.verticalCenter }
+                spacing: 4
+                Row {
+                    width: parent.width
+                    spacing: 8
+                    Label { id: name; width: Math.min(implicitWidth, parent.width); text: row.title; font.pixelSize: Theme.textLg; font.weight: Font.Medium; elide: Text.ElideRight }
+                    Label { anchors.baseline: name.baseline; width: Math.max(0, parent.width - name.width - 8); text: qsTr("%1, %2 downloads").arg(row.author).arg(Format.big(row.downloads)); font.pixelSize: Theme.textSm; color: Theme.dark5; elide: Text.ElideRight }
+                }
+                Label { width: parent.width; text: row.text; wrapMode: Text.Wrap; maximumLineCount: 2; elide: Text.ElideRight; color: Theme.textVariant; lineHeight: 1.1 }
+            }
+            Row {
+                id: buttons
+                anchors { right: parent.right; rightMargin: 16; verticalCenter: parent.verticalCenter }
+                spacing: 4
+                IconButton { icon: Icons.web; tip: qsTr("Its page on Modrinth"); onClicked: root.store.openPage(row.project) }
+                M3Button {
+                    width: 116
+                    enabled: row.progress === ""
+                    style: row.progress === "" ? "filled" : "tonal"
+                    text: row.progress === "installed" ? qsTr("Installed") : row.progress === "installing" ? qsTr("Installing") : qsTr("Install")
+                    onClicked: root.store.install(row.project)
+                }
+            }
+        }
+        footer: Item {
+            width: list.width
+            height: root.store.busy ? 40 : 0
+            ProgressLine { visible: root.store.busy; anchors.centerIn: parent; width: 180 }
+        }
+    }
+    Column {
+        visible: list.count === 0 && !root.store.busy
+        anchors.centerIn: list
+        width: Math.min(420, list.width - 40)
+        spacing: 14
+        Label {
+            width: parent.width
+            horizontalAlignment: Text.AlignHCenter
+            wrapMode: Text.Wrap
+            color: Theme.textVariant
+            text: root.store.error || qsTr("Nothing on Modrinth fits. Newer Minecraft versions can take a while to get their mods.")
+        }
+        M3Button { visible: root.store.error !== ""; anchors.horizontalCenter: parent.horizontalCenter; style: "tonal"; icon: Icons.refresh; text: qsTr("Try again"); onClicked: root.store.retry() }
+    }
+}

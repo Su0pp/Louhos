@@ -12,7 +12,7 @@ static QString file(const QString &id) { return root() + QLatin1Char('/') + id +
 QString Instance::gameDir() const { return root() + QLatin1Char('/') + id + QStringLiteral("/minecraft"); }
 
 static const char *const Roles[] = { "instanceId", "name", "version", "type", "colour", "iconIndex", "lastPlayed", "playSeconds",
-                                     "memoryMb", "width", "height", "javaPath", "javaArgs", "wrapper", "state_", "progress", "status" };
+                                     "memoryMb", "width", "height", "javaPath", "javaArgs", "wrapper", "loader", "loaderVersion", "state_", "progress", "status" };
 
 InstanceStore::InstanceStore(QObject *parent) : QAbstractListModel(parent)
 {
@@ -26,6 +26,8 @@ InstanceStore::InstanceStore(QObject *parent) : QAbstractListModel(parent)
         i.name = s("name").isEmpty() ? id : s("name");
         i.version = s("version");
         i.type = s("type");
+        i.loader = s("loader");
+        i.loaderVersion = s("loaderVersion");
         if (!s("colour").isEmpty()) i.colour = s("colour");
         i.icon = o.value(QLatin1String("icon")).toInt();
         i.created = QDateTime::fromString(s("created"), Qt::ISODate);
@@ -57,7 +59,7 @@ QVariantMap InstanceStore::map(const Instance &i) const
     return { { "instanceId", i.id }, { "name", i.name }, { "version", i.version }, { "type", i.type }, { "colour", i.colour },
              { "iconIndex", i.icon }, { "lastPlayed", i.lastPlayed }, { "playSeconds", i.playSeconds }, { "memoryMb", i.memoryMb },
              { "width", i.width }, { "height", i.height }, { "javaPath", i.javaPath }, { "javaArgs", i.javaArgs },
-             { "wrapper", i.wrapper }, { "state_", i.state }, { "progress", i.progress }, { "status", i.status } };
+             { "wrapper", i.wrapper }, { "loader", i.loader }, { "loaderVersion", i.loaderVersion }, { "state_", i.state }, { "progress", i.progress }, { "status", i.status } };
 }
 
 QVariant InstanceStore::data(const QModelIndex &i, int role) const
@@ -97,9 +99,12 @@ QString InstanceStore::slug(const QString &name)
     return out.isEmpty() ? QStringLiteral("instance") : out.left(60);
 }
 
-QString InstanceStore::create(const QString &name, const QString &version, const QString &type, int icon, const QString &colour)
+QString InstanceStore::create(const QString &name, const QString &version, const QString &type, int icon, const QString &colour,
+                             const QString &loader, const QString &loaderVersion)
 {
     Instance i;
+    i.loader = loader;
+    i.loaderVersion = loaderVersion;
     const QString base = slug(name);
     i.id = base;
     for (int n = 2; QFileInfo::exists(root() + QLatin1Char('/') + i.id); ++n) i.id = base + QLatin1Char('-') + QString::number(n);
@@ -126,7 +131,8 @@ bool InstanceStore::save(const Instance &i)
     const QJsonObject mine{ { "name", i.name }, { "version", i.version }, { "type", i.type }, { "colour", i.colour }, { "icon", i.icon },
                             { "created", i.created.toString(Qt::ISODate) }, { "lastPlayed", i.lastPlayed.toString(Qt::ISODate) },
                             { "playSeconds", i.playSeconds }, { "memoryMb", i.memoryMb }, { "windowWidth", i.width },
-                            { "windowHeight", i.height }, { "javaPath", i.javaPath }, { "javaArgs", i.javaArgs }, { "wrapper", i.wrapper } };
+                            { "windowHeight", i.height }, { "javaPath", i.javaPath }, { "javaArgs", i.javaArgs }, { "wrapper", i.wrapper },
+                            { "loader", i.loader }, { "loaderVersion", i.loaderVersion } };
     for (auto it = mine.begin(); it != mine.end(); ++it) o.insert(it.key(), it.value());
     if (Util::writeJson(file(i.id), o, &error)) return true;
     emit failed(error);
@@ -151,6 +157,8 @@ void InstanceStore::update(const QString &id, const QVariantMap &v)
     if (!name.isEmpty()) i.name = name;
     text("version", i.version);
     text("type", i.type);
+    text("loader", i.loader);
+    text("loaderVersion", i.loaderVersion);
     text("colour", i.colour);
     number("iconIndex", i.icon);
     number("memoryMb", i.memoryMb);
@@ -167,7 +175,7 @@ bool InstanceStore::trash(const QString &id)
 {
     const int n = index(id);
     if (n < 0 || m_list.at(n).state != QLatin1String("idle")) return false;
-    if (!QFile::moveToTrash(root() + QLatin1Char('/') + id)) {
+    if (!Util::trash(root() + QLatin1Char('/') + id)) {
         emit failed(tr("Couldn't move %1 to the Trash. Nothing was removed.").arg(m_list.at(n).name));
         return false;
     }

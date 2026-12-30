@@ -3,6 +3,8 @@
 #include "mcversion.h"
 #include <functional>
 
+class QProcess;
+
 struct Installed {
     QJsonObject version;
     QStringList classpath;
@@ -17,11 +19,13 @@ class Installer : public QObject
     Q_OBJECT
 public:
     Installer(QNetworkAccessManager *net, QObject *parent = nullptr);
+    ~Installer() override { cancel(); }
 
     struct Request {
         QString id;
         QUrl url;      // may be empty when the version list couldn't be loaded
         QString sha1;
+        QString loader, loaderVersion; // fabric, neoforge, forge, quilt or nothing
         QString customJava;
         QString gameDir;
         bool verify = false; // read every file back and compare, for "Repair"
@@ -37,7 +41,12 @@ signals:
 private:
     using Json = std::function<void(const QJsonObject &)>;
     void fetchJson(const FileTask &t, bool useOldCopy, const Json &then);
+    void addLoader(const QJsonObject &game);
+    void openForgeInstaller(const QJsonObject &game);
+    void gotForge(const QJsonObject &game);
     void gotVersion(const QJsonObject &v);
+    void runProcessors();
+    void nextProcessor();
     void gotAssets(const QJsonObject &index);
     void java();
     void gotJavaManifest(const QJsonObject &m);
@@ -53,5 +62,14 @@ private:
     QVector<McVersion::Native> m_natives;
     QVector<QPair<QString, QString>> m_copies, m_links; // from -> to, link -> target
     QString m_javaMarker;
+    // Mod loader
+    QString m_loaderDir;
+    QJsonObject m_forge;  // install_profile.json
+    QVector<FileTask> m_tools; // what the installer's programs need
+    QStringList m_made;   // libraries Forge's installer makes instead of downloading
+    struct Step { QStringList args; QHash<QString, QString> outputs; };
+    QVector<Step> m_steps;
+    int m_step = 0;
+    QProcess *m_proc = nullptr;
     int m_gen = 0;
 };

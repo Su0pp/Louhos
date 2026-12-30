@@ -8,6 +8,8 @@
 #include <QLocale>
 #include <QSaveFile>
 #include <QStandardPaths>
+#include <archive.h>
+#include <archive_entry.h>
 
 namespace Util {
 
@@ -85,6 +87,67 @@ QNetworkRequest request(const QUrl &url)
     return r;
 }
 
+bool trash(const QString &path)
+{
+    // Without this folder Qt can't make a Trash in it, and puts files in the current folder instead.
+    QDir().mkpath(QStandardPaths::writableLocation(QStandardPaths::GenericDataLocation));
+    return QFile::moveToTrash(path);
+}
+
 QString bytes(qint64 n) { return QLocale(QLocale::English).formattedDataSize(n, 1, QLocale::DataSizeSIFormat); }
+
+QHash<QString, QByteArray> readZip(const QString &file, const QStringList &names)
+{
+    QHash<QString, QByteArray> out;
+    archive *a = archive_read_new();
+    archive_read_support_format_zip(a);
+    if (archive_read_open_filename(a, QFile::encodeName(file).constData(), 65536) == ARCHIVE_OK) {
+        archive_entry *e = nullptr;
+        while (out.size() < names.size()) {
+            const int r = archive_read_next_header(a, &e);
+            if (r != ARCHIVE_OK && r != ARCHIVE_WARN) break;
+            const char *raw = archive_entry_pathname(e);
+            const QString name = raw ? QFile::decodeName(raw) : QString();
+            if (!names.contains(name)) continue;
+            QByteArray d;
+            char buf[16384];
+            la_ssize_t n;
+            while ((n = archive_read_data(a, buf, sizeof buf)) > 0 && d.size() <= 4 * 1024 * 1024) d.append(buf, n);
+            if (n == 0) out.insert(name, d);
+        }
+    }
+    archive_read_free(a);
+    return out;
+}
+
+int compareVersions(const QString &a, const QString &b)
+{
+    auto split = [](const QString &s) {
+        QStringList out;
+        QString cur;
+        bool digit = false;
+        for (QChar c : s) {
+            if (!c.isLetterOrNumber()) { if (!cur.isEmpty()) out << cur; cur.clear(); continue; }
+            if (!cur.isEmpty() && c.isDigit() != digit) { out << cur; cur.clear(); }
+            digit = c.isDigit();
+            cur += c;
+        }
+        if (!cur.isEmpty()) out << cur;
+        return out;
+    };
+    const QStringList x = split(a.section(u'+', 0, 0)), y = split(b.section(u'+', 0, 0));
+    for (int i = 0; i < qMax(x.size(), y.size()); ++i) {
+        const QString p = x.value(i), q = y.value(i);
+        bool pn = false, qn = false;
+        const qlonglong pv = p.toLongLong(&pn), qv = q.toLongLong(&qn);
+        if (pn && qn) { if (pv != qv) return pv < qv ? -1 : 1; continue; }
+        // A word (beta, rc) comes before nothing at all, and nothing before a further number.
+        if (p.isEmpty()) return qn ? -1 : 1;
+        if (q.isEmpty()) return pn ? 1 : -1;
+        if (pn != qn) return pn ? 1 : -1;
+        if (const int c = p.compare(q)) return c < 0 ? -1 : 1;
+    }
+    return 0;
+}
 
 }

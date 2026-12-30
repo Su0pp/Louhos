@@ -34,12 +34,14 @@ private:
         std::unique_ptr<QSaveFile> file;
         QCryptographicHash hash{ QCryptographicHash::Sha1 };
         qint64 got = 0;
+        bool sum = false; // this request is for the .sha1 next to the file
     };
     struct Waiting { FileTask task; int attempt; };
 
     void pump();
     void begin(const Waiting &w);
     void ended(QNetworkReply *r);
+    void retry(const Waiting &w);
     void fail(const QString &message);
 
     QNetworkAccessManager *m_net;

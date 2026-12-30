@@ -64,6 +64,7 @@ Item {
             required property string state_
             required property real progress
             required property string status
+            required property string loader
             readonly property bool preparing: state_ === "preparing"
             width: grid.cellWidth
             height: grid.cellHeight
@@ -89,7 +90,7 @@ Item {
                     anchors { left: tile.right; leftMargin: 14; right: play.left; rightMargin: 10; verticalCenter: tile.verticalCenter }
                     spacing: 4
                     Label { width: parent.width; text: cell.name; font.pixelSize: 17; font.weight: Font.Medium; elide: Text.ElideRight }
-                    Label { width: parent.width; text: "Minecraft " + cell.version; color: Theme.textVariant; elide: Text.ElideRight }
+                    Label { width: parent.width; text: Format.versionLine(cell.version, cell.loader, ""); color: Theme.textVariant; elide: Text.ElideRight }
                 }
                 PlayButton {
                     id: play

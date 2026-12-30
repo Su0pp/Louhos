@@ -1,8 +1,11 @@
 #pragma once
 #include "accounts.h"
+#include "content.h"
 #include "gamelog.h"
 #include "installer.h"
 #include "instances.h"
+#include "loaders.h"
+#include "modrinth.h"
 #include "versions.h"
 #include <QElapsedTimer>
 #include <QProcess>
@@ -20,6 +23,9 @@ class Core : public QObject
     QML_SINGLETON
     Q_PROPERTY(InstanceStore *instances READ instances CONSTANT)
     Q_PROPERTY(VersionList *versions READ versions CONSTANT)
+    Q_PROPERTY(LoaderList *loaders READ loaders CONSTANT)
+    Q_PROPERTY(Content *content READ content CONSTANT)
+    Q_PROPERTY(Modrinth *modrinth READ modrinth CONSTANT)
     Q_PROPERTY(Accounts *accounts READ accounts CONSTANT)
     Q_PROPERTY(int running READ running NOTIFY runningChanged) // games open right now
     Q_PROPERTY(int systemMemoryMb READ systemMemoryMb CONSTANT)
@@ -34,6 +40,9 @@ public:
 
     InstanceStore *instances() { return &m_instances; }
     VersionList *versions() { return &m_versions; }
+    LoaderList *loaders() { return &m_loaders; }
+    Content *content() { return &m_content; }
+    Modrinth *modrinth() { return &m_modrinth; }
     Accounts *accounts() { return &m_accounts; }
     int running() const;
     int systemMemoryMb() const;
@@ -72,6 +81,9 @@ private:
     QSettings m_settings;
     InstanceStore m_instances;
     VersionList m_versions;
+    LoaderList m_loaders;
+    Content m_content;
+    Modrinth m_modrinth;
     Accounts m_accounts;
     QHash<QString, Run> m_runs;
     QHash<QString, GameLog *> m_logs;

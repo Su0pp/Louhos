@@ -5,18 +5,33 @@ import Louhos
 Item {
     id: root
     property string instanceId
-    property string tab: "log"
+    property string tab: "mod" // mod, resourcepack, shader, log, settings
+    readonly property bool contentTab: tab !== "log" && tab !== "settings"
+    onTabChanged: if (contentTab) Core.content.kind = tab
+    property bool browsing: false
     property var game: ({})
     signal back
     signal deleteWanted(string id)
 
     // Keeps showing the last one while fading out.
     function load() { if (instanceId) { const g = Core.instances.get(instanceId); if (g.instanceId) game = g } }
-    onInstanceIdChanged: load()
+    onInstanceIdChanged: { load(); browsing = false; if (instanceId) Core.content.instance = instanceId }
     Connections { target: Core.instances; function onInstanceChanged(id) { if (id === root.instanceId) root.load() } }
     readonly property string state_: game.state_ || "idle"
     readonly property bool idle: state_ === "idle"
 
+    BrowsePage {
+        id: browse
+        anchors.fill: parent
+        z: 2
+        visible: root.browsing
+        game: root.game
+        onBack: root.browsing = false
+    }
+    Item {
+    id: main
+    anchors.fill: parent
+    visible: !root.browsing
     IconButton { x: 18; y: 18; icon: Icons.back; tip: qsTr("Library"); onClicked: root.back() }
 
     Tile { id: tile; x: 30; y: 70; width: 112; height: 112; art: root.game.iconIndex || 0; colour: root.game.colour || "blue"; busy: root.state_ === "preparing" }
@@ -24,7 +39,7 @@ Item {
         anchors { left: tile.right; leftMargin: 22; right: play.left; rightMargin: 20; verticalCenter: tile.verticalCenter }
         spacing: 6
         Label { width: parent.width; text: root.game.name || ""; font.pixelSize: 30; font.weight: Font.Medium; elide: Text.ElideRight }
-        Label { width: parent.width; text: "Minecraft " + (root.game.version || ""); font.pixelSize: Theme.textLg; color: Theme.textVariant; elide: Text.ElideRight }
+        Label { width: parent.width; text: Format.versionLine(root.game.version, root.game.loader, root.game.loaderVersion); font.pixelSize: Theme.textLg; color: Theme.textVariant; elide: Text.ElideRight }
         Label {
             width: parent.width
             elide: Text.ElideRight
@@ -53,7 +68,7 @@ Item {
         height: 40
         Segmented {
             anchors.verticalCenter: parent.verticalCenter
-            options: [{ value: "log", text: qsTr("Log") }, { value: "settings", text: qsTr("Settings") }]
+            options: [{ value: "mod", text: qsTr("Mods") }, { value: "resourcepack", text: qsTr("Resource packs") }, { value: "shader", text: qsTr("Shaders") }, { value: "log", text: qsTr("Log") }, { value: "settings", text: qsTr("Settings") }]
             value: root.tab
             onPicked: v => root.tab = v
         }
@@ -61,12 +76,19 @@ Item {
             anchors.right: parent.right
             anchors.verticalCenter: parent.verticalCenter
             IconButton { visible: root.tab === "log"; enabled: log.count > 0; icon: Icons.copy; tip: qsTr("Copy the log"); onClicked: log.model.copyAll() }
-            IconButton { icon: Icons.folder; tip: qsTr("Open its folder"); onClicked: Core.instances.openFolder(root.instanceId) }
+            IconButton { icon: Icons.folder; tip: qsTr("Open its folder"); onClicked: root.contentTab ? Core.content.openFolder() : Core.instances.openFolder(root.instanceId) }
             IconButton { enabled: root.idle; icon: Icons.repair; tip: qsTr("Check and repair files"); onClicked: Core.repair(root.instanceId) }
             IconButton { enabled: root.idle; icon: Icons.trash; tip: qsTr("Move to Trash"); onClicked: root.deleteWanted(root.instanceId) }
         }
     }
 
+    ContentTab {
+        visible: root.contentTab
+        anchors { left: tile.left; right: play.right; top: bar.bottom; topMargin: 12; bottom: parent.bottom }
+        game: root.game
+        onBrowse: kind => { root.browsing = true; browse.start(kind) }
+        onLoaderWanted: versionDialog.start()
+    }
     Rectangle {
         visible: root.tab === "log"
         anchors { left: tile.left; right: play.right; top: bar.bottom; topMargin: 12; bottom: parent.bottom; bottomMargin: 24 }
@@ -131,9 +153,9 @@ Item {
                 SettingField { width: 300; maximumLength: 80; value: root.game.name || ""; onSaved: t => { if (t.trim()) form.set("name", t) } }
             }
             SettingRow {
-                title: qsTr("Version")
-                detail: qsTr("Back up your worlds before going to an older one.")
-                M3Button { enabled: root.idle; style: "tonal"; icon: Icons.pencil; text: root.game.version || ""; onClicked: { Core.versions.search = ""; versionDialog.choice = root.game.version; versionDialog.open() } }
+                title: qsTr("Version and mod loader")
+                detail: qsTr("Back up your worlds before going to an older version. Mods made for another one may not work.")
+                M3Button { enabled: root.idle; style: "tonal"; icon: Icons.pencil; text: (root.game.version || "") + (root.game.loader ? ", " + Core.loaders.title(root.game.loader) : ""); onClicked: versionDialog.start() }
             }
             SettingRow {
                 title: qsTr("Look")
@@ -183,6 +205,7 @@ Item {
         }
     }
 
+    }
     Dialog_ {
         id: lookDialog
         title: qsTr("Look")
@@ -192,18 +215,26 @@ Item {
         id: versionDialog
         property string choice
         property string type
-        title: qsTr("Version")
+        title: qsTr("Version and mod loader")
+        function start() {
+            Core.versions.search = ""
+            choice = root.game.version
+            type = root.game.type
+            loader.set(root.game.loader, root.game.loaderVersion)
+            open()
+        }
         contentItem: Column {
             spacing: 16
             VersionPicker { width: 560; version: versionDialog.choice; onPicked: (v, t) => { versionDialog.choice = v; versionDialog.type = t } }
+            LoaderPicker { id: loader; width: 560; game: versionDialog.choice }
             Row {
                 anchors.right: parent.right
                 spacing: 8
                 M3Button { style: "text"; text: qsTr("Cancel"); onClicked: versionDialog.close() }
                 M3Button {
-                    enabled: versionDialog.choice !== root.game.version
+                    enabled: loader.ready && (versionDialog.choice !== root.game.version || loader.kind !== root.game.loader || loader.version !== root.game.loaderVersion)
                     text: qsTr("Change")
-                    onClicked: { Core.instances.update(root.instanceId, { version: versionDialog.choice, type: versionDialog.type }); versionDialog.close() }
+                    onClicked: { Core.instances.update(root.instanceId, { version: versionDialog.choice, type: versionDialog.type, loader: loader.kind, loaderVersion: loader.version }); versionDialog.close() }
                 }
             }
         }

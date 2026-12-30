@@ -9,6 +9,11 @@ namespace McVersion {
 
 using Features = QHash<QString, bool>;
 
+// org.example:thing:1.0[:classifier][@ext] -> org/example/thing/1.0/thing-1.0[-classifier].jar
+QString mavenPath(const QString &name);
+// A mod loader's version file on top of the Minecraft version it's for.
+QJsonObject merged(const QJsonObject &game, const QJsonObject &loader);
+
 bool allowed(const QJsonArray &rules, const Features &features = {});
 
 struct Native {

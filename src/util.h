@@ -1,5 +1,7 @@
 #pragma once
 #include <QByteArray>
+#include <QHash>
+#include <QStringList>
 #include <QJsonObject>
 #include <QNetworkRequest>
 #include <QString>
@@ -13,6 +15,8 @@ struct FileTask {
     QString sha1; // lower-case hex, empty = not known
     qint64 size = -1;
     bool executable = false;
+    bool sidecar = false; // no hash known: ask for <url>.sha1 first, the way Maven servers publish them
+    QUrl fallback{};      // tried when the first address doesn't have it
 };
 Q_DECLARE_METATYPE(FileTask)
 
@@ -34,4 +38,9 @@ bool isSha1(const QString &s);
 // as /host/path.
 QNetworkRequest request(const QUrl &url);
 QString bytes(qint64 n);
+bool trash(const QString &path);
+// Chosen files from a zip or jar, by name. Anything over 4 MB is left out.
+QHash<QString, QByteArray> readZip(const QString &file, const QStringList &names);
+// -1, 0 or 1. Numbers count as numbers, and 1.0-beta comes before 1.0.
+int compareVersions(const QString &a, const QString &b);
 }

@@ -15,11 +15,14 @@ static const char ClientId[] = "70fbfa01-6e08-4e09-bda1-87feab3d8a0e";
 Core *Core::self = nullptr;
 
 Core::Core(QObject *parent)
-    : QObject(parent), m_versions(&m_net),
+    : QObject(parent), m_versions(&m_net), m_loaders(&m_net), m_content(&m_net, &m_instances),
+      m_modrinth(&m_net, &m_instances, &m_content),
       m_accounts(&m_net, qEnvironmentVariable("LOUHOS_CLIENT_ID", QString::fromLatin1(ClientId)))
 {
     self = this;
     connect(&m_instances, &InstanceStore::failed, this, [this](const QString &m) { emit message(m, true, {}); });
+    connect(&m_content, &Content::message, this, [this](const QString &t, bool e) { emit message(t, e, {}); });
+    connect(&m_modrinth, &Modrinth::message, this, [this](const QString &t, bool e) { emit message(t, e, {}); });
     m_versions.refresh();
 }
 
@@ -91,7 +94,7 @@ void Core::prepare(const QString &id, bool verify)
         if (const Instance *i = m_instances.find(id)) emit message(tr("Every file of %1 is in order.").arg(i->version), false, {});
     });
     const VersionList::Entry e = m_versions.find(i->version);
-    run.installer->start({ i->version, e.url, e.sha1, i->javaPath, i->gameDir(), verify });
+    run.installer->start({ i->version, e.url, e.sha1, i->loader, i->loaderVersion, i->javaPath, i->gameDir(), verify });
 }
 
 void Core::drop(const QString &id, const QString &error)
@@ -145,7 +148,8 @@ void Core::spawn(const QString &id, const Installed &in, const Accounts::Session
     GameLog *log = this->log(id);
     log->clear();
     log->setSecret(s.token);
-    log->note(tr("Louhos %1, Minecraft %2, %3 MB of memory").arg(QStringLiteral(LOUHOS_VERSION), i->version).arg(l.memoryMb));
+    log->note(tr("Louhos %1, Minecraft %2%3, %4 MB of memory").arg(QStringLiteral(LOUHOS_VERSION), i->version,
+              i->loader.isEmpty() ? QString() : QStringLiteral(", %1 %2").arg(LoaderList::title(i->loader), i->loaderVersion)).arg(l.memoryMb));
     if (l.demo) log->note(tr("Not signed in, so this is Minecraft's demo."), QStringLiteral("warn"));
     if (s.offline) log->note(tr("Couldn't reach the sign-in servers, so this is single player only."), QStringLiteral("warn"));
 

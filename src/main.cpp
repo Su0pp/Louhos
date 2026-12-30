@@ -5,10 +5,37 @@
 #include <QLocalServer>
 #include <QLocalSocket>
 #include <QQmlApplicationEngine>
+#include <QNetworkDiskCache>
+#include <QQmlNetworkAccessManagerFactory>
 #include <QQuickStyle>
+#include <QStandardPaths>
 #include <cstdio>
 #include <cstring>
 #include <unistd.h>
+
+// Project pictures: kept on disk, and asked for with Louhos' name on it.
+class Pictures : public QQmlNetworkAccessManagerFactory
+{
+    class Manager : public QNetworkAccessManager
+    {
+        using QNetworkAccessManager::QNetworkAccessManager;
+        QNetworkReply *createRequest(Operation op, const QNetworkRequest &r, QIODevice *d) override
+        {
+            QNetworkRequest q = Util::request(r.url());
+            q.setAttribute(QNetworkRequest::CacheLoadControlAttribute, QNetworkRequest::PreferCache);
+            return QNetworkAccessManager::createRequest(op, q, d);
+        }
+    };
+    QNetworkAccessManager *create(QObject *parent) override
+    {
+        auto *m = new Manager(parent);
+        auto *cache = new QNetworkDiskCache(m);
+        cache->setCacheDirectory(QStandardPaths::writableLocation(QStandardPaths::CacheLocation) + QStringLiteral("/pictures"));
+        cache->setMaximumCacheSize(60 * 1024 * 1024);
+        m->setCache(cache);
+        return m;
+    }
+};
 
 int main(int argc, char *argv[])
 {
@@ -42,7 +69,9 @@ int main(int argc, char *argv[])
         emit core.showWindow();
     });
 
+    Pictures pictures;
     QQmlApplicationEngine engine;
+    engine.setNetworkAccessManagerFactory(&pictures);
     engine.addImportPath(QStringLiteral("qrc:/qt/qml"));
     QObject::connect(&engine, &QQmlApplicationEngine::objectCreationFailed, &app, [] { QCoreApplication::exit(1); }, Qt::QueuedConnection);
     engine.load(QUrl(QStringLiteral("qrc:/qt/qml/Louhos/Main.qml")));

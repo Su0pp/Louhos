@@ -31,7 +31,7 @@ Column {
     }
     Rectangle {
         width: parent.width
-        height: Math.max(88, Math.min(220, Window.height - 475)) // small tiled windows
+        height: Math.max(88, Math.min(220, Window.height - 472)) // small tiled windows
         radius: Theme.radiusLgx
         color: Theme.surfaceContainerLow
         ListView {

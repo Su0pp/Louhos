@@ -52,6 +52,15 @@ void Downloader::begin(const Waiting &w)
     auto a = std::make_shared<Active>();
     a->task = w.task;
     a->attempt = w.attempt;
+    if (w.task.sidecar && w.task.sha1.isEmpty()) {
+        a->sum = true;
+        QUrl u = w.task.url;
+        u.setPath(u.path() + QStringLiteral(".sha1"));
+        QNetworkReply *r = m_net->get(Util::request(u));
+        m_active.insert(r, a);
+        connect(r, &QNetworkReply::finished, this, [this, r] { ended(r); });
+        return;
+    }
     QDir().mkpath(QFileInfo(w.task.path).path());
     a->file = std::make_unique<QSaveFile>(w.task.path);
     if (!a->file->open(QIODevice::WriteOnly)) {
@@ -79,6 +88,19 @@ void Downloader::ended(QNetworkReply *r)
     const std::shared_ptr<Active> a = m_active.take(r);
     r->deleteLater();
     if (!a) return;
+    if (a->sum) {
+        // Without a usable checksum the file is still fetched, over HTTPS.
+        FileTask t = a->task;
+        const int status = r->attribute(QNetworkRequest::HttpStatusCodeAttribute).toInt();
+        const QString sum = QString::fromLatin1(r->read(256)).trimmed().left(40).toLower();
+        if (r->error() == QNetworkReply::NoError && Util::isSha1(sum)) t.sha1 = sum;
+        if (status == 0 && a->attempt < Attempts) { retry({ a->task, a->attempt + 1 }); pump(); return; }
+        t.sidecar = false;
+        if (status == 404 && !t.fallback.isEmpty()) { t.url = t.fallback; t.fallback.clear(); t.sidecar = true; }
+        m_queue.prepend({ t, 1 });
+        pump();
+        return;
+    }
     const FileTask &t = a->task;
     QString why;
     if (r->error() != QNetworkReply::NoError)
@@ -89,17 +111,19 @@ void Downloader::ended(QNetworkReply *r)
         a->file->cancelWriting();
         m_done -= a->got;
         const int status = r->attribute(QNetworkRequest::HttpStatusCodeAttribute).toInt();
+        if (status == 404 && !t.fallback.isEmpty()) {
+            FileTask n = t;
+            n.url = t.fallback;
+            n.fallback.clear();
+            m_queue.prepend({ n, 1 });
+            pump();
+            return;
+        }
         if (a->attempt >= Attempts || status == 404 || status == 403) {
             fail(tr("Couldn't download %1: %2").arg(t.url.fileName(), why));
             return;
         }
-        ++m_retries;
-        QTimer::singleShot(500 << a->attempt, this, [this, t, n = a->attempt + 1, gen = m_generation] {
-            if (gen != m_generation) return;
-            --m_retries;
-            m_queue.enqueue({ t, n });
-            pump();
-        });
+        retry({ t, a->attempt + 1 });
     } else {
         if (t.executable)
             a->file->setPermissions(QFile::ReadOwner | QFile::WriteOwner | QFile::ExeOwner | QFile::ReadGroup
@@ -110,6 +134,17 @@ void Downloader::ended(QNetworkReply *r)
         }
     }
     pump();
+}
+
+void Downloader::retry(const Waiting &w)
+{
+    ++m_retries;
+    QTimer::singleShot(250 << w.attempt, this, [this, w, gen = m_generation] {
+        if (gen != m_generation) return;
+        --m_retries;
+        m_queue.enqueue(w);
+        pump();
+    });
 }
 
 void Downloader::fail(const QString &message)

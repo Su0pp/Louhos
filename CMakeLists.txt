@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.21)
-project(louhos VERSION 0.1.0 LANGUAGES CXX)
+project(louhos VERSION 0.2.1 LANGUAGES CXX)
 
 set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -15,7 +15,7 @@ if(LOUHOS_WITH_KEYRING)
 endif()
 
 set(QML_NAMES Main Theme Icons Format Label Tile Field Segmented MemorySlider Dialog_ LookPicker PlayButton ProgressLine
-    Snackbar IconButton M3Button ScrollBarM3 TipM3 WheelScroller SettingRow SettingField VersionPicker NewInstanceDialog
+    Snackbar IconButton M3Button ScrollBarM3 TipM3 WheelScroller SettingRow SettingField Switch_ ProjectIcon LoaderPicker ContentTab BrowsePage VersionPicker NewInstanceDialog
     LibraryPage InstancePage AccountsPage SettingsPage)
 foreach(n IN LISTS QML_NAMES)
     list(APPEND QML_PATHS qml/${n}.qml)
@@ -39,6 +39,9 @@ qt_add_qml_module(louhos
         src/accounts.h src/accounts.cpp
         src/instances.h src/instances.cpp
         src/gamelog.h src/gamelog.cpp
+        src/loaders.h src/loaders.cpp
+        src/content.h src/content.cpp
+        src/modrinth.h src/modrinth.cpp
         src/core.h src/core.cpp
     QML_FILES ${QML_PATHS}
 )

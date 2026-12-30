@@ -6,7 +6,7 @@
 #include <qqmlregistration.h>
 
 struct Instance {
-    QString id, name, version, type, colour = QStringLiteral("blue");
+    QString id, name, version, type, loader, loaderVersion, colour = QStringLiteral("blue");
     int icon = 0;
     QDateTime created, lastPlayed;
     qint64 playSeconds = 0;
@@ -37,7 +37,8 @@ public:
     const Instance *find(const QString &id) const;
     Q_INVOKABLE QVariantMap get(const QString &id) const;
     // Returns the new id, or nothing when the folder couldn't be made (see failed).
-    Q_INVOKABLE QString create(const QString &name, const QString &version, const QString &type, int icon, const QString &colour);
+    Q_INVOKABLE QString create(const QString &name, const QString &version, const QString &type, int icon, const QString &colour,
+                               const QString &loader = {}, const QString &loaderVersion = {});
     Q_INVOKABLE void update(const QString &id, const QVariantMap &values);
     Q_INVOKABLE bool trash(const QString &id);
     Q_INVOKABLE void openFolder(const QString &id);

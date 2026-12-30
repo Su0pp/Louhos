@@ -1,7 +1,10 @@
 pragma Singleton
 import QtQuick
 
+import Louhos
+
 QtObject {
+    function versionLine(version, loader, loaderVersion) { return "Minecraft " + (version || "") + (loader ? ", " + Core.loaders.title(loader) + (loaderVersion ? " " + loaderVersion : "") : "") }
     function duration(seconds) {
         const m = Math.floor(seconds / 60)
         if (m < 1) return qsTr("under a minute")
@@ -18,5 +21,6 @@ QtObject {
         if (!last || isNaN(last.getTime())) return qsTr("Not played yet")
         return qsTr("Played %1, %2 in total").arg(day(last)).arg(duration(seconds))
     }
+    function big(n) { return n >= 1e6 ? (n / 1e6).toFixed(n < 1e7 ? 1 : 0) + " M" : n >= 1e3 ? Math.round(n / 1e3) + " k" : String(n) }
     function memory(mb) { return mb % 1024 === 0 ? qsTr("%1 GB").arg(mb / 1024) : qsTr("%1 GB").arg((mb / 1024).toFixed(1)) }
 }

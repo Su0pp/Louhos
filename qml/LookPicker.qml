@@ -6,17 +6,21 @@ Column {
     id: root
     property int art: 0
     property string colour: "blue"
+    property bool colours: true
+    property bool glyphs: true
     signal picked(int art, string colour)
     spacing: 10
     Flow {
+        visible: root.glyphs
         width: parent.width
-        spacing: 4
+        spacing: 3
         Repeater {
             model: Icons.art
             IconButton {
                 required property int index
                 required property string modelData
-                size: 38
+                size: 32
+                iconSize: 18
                 icon: modelData
                 checked: root.art === index
                 onClicked: root.picked(index, root.colour)
@@ -24,6 +28,7 @@ Column {
         }
     }
     Row {
+        visible: root.colours
         spacing: 8
         Repeater {
             model: Icons.colours
