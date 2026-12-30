@@ -1,0 +1,112 @@
+<p align="center">
+  <img src="data/icons/louhos.svg" width="96" alt="Louhos icon">
+</p>
+
+<h1 align="center">Louhos</h1>
+
+<p align="center">
+  A Minecraft: Java Edition launcher for Linux in Tokyo Night colours, with Material&nbsp;3 Expressive
+  shapes and motion.<br>
+  Built with C++, Qt&nbsp;6 and QML. <i>Louhos</i> is Finnish for "quarry".
+</p>
+
+<p align="center">
+  <a href="LICENSE"><img src="https://img.shields.io/badge/license-GPL--3.0-blue.svg" alt="License: GPL-3.0"></a>
+</p>
+
+Louhos is a personal, non-commercial, open-source project in early development. It needs a Microsoft
+account that owns Minecraft: Java Edition. Without one, only Minecraft's own demo mode starts.
+
+## Features
+
+- Separate instances, each with its own Minecraft version, worlds and settings
+- Releases, snapshots, and the old alpha and beta versions from Mojang's version list
+- The Java version each Minecraft version asks for, downloaded from Mojang
+- Every downloaded game file checked against its published checksum, and a repair button that checks them again
+- Sign-in with Microsoft in your browser, with more than one account
+- Memory, window size, Java arguments, wrapper command (such as `gamemoderun`) and Java for each instance
+- The game's log, playtime, and starting offline once a version is installed and you have signed in
+
+## Roadmap
+
+- [x] **1. The basics:** instances, downloads, Java, Microsoft sign-in
+- [ ] **2. Mods:** Fabric, NeoForge, Forge and Quilt; finding and installing mods, shaders and resource packs
+      from Modrinth, with the other mods they need
+- [ ] **3. Modpacks:** installing them from Modrinth, updating mods, importing instances from Prism Launcher
+      and the official launcher
+- [ ] **4. Around the game:** worlds and backups, screenshots, help with reading crashes
+- [ ] **5. Integration:** starting instances from [Pelihalli](https://github.com/Su0pp/Pelihalli), colours from the wallpaper
+
+## Sign-in and privacy
+
+Signing in opens Microsoft's own page in your browser, so Louhos never sees your password. It asks for one
+permission, Xbox Live sign-in (`XboxLive.signin`), and for staying signed in (`offline_access`). These are used to:
+
+1. get a Minecraft access token for the game to start with
+2. read your Minecraft profile (player name and ID), which also shows whether the account owns the game
+
+The sign-in is kept in your desktop's keyring, or in a file only you can read if there is no keyring. It is sent
+only to Microsoft, Xbox Live and Minecraft services. Louhos has no server of its own and collects no data.
+Signing out in Louhos deletes it from your computer. You can also remove Louhos' access at
+[account.live.com/consent/Manage](https://account.live.com/consent/Manage).
+
+## Dependencies
+
+| | Arch | Debian / Ubuntu |
+|---|---|---|
+| Qt 6.4 or newer | `qt6-base qt6-declarative` | `qt6-base-dev qt6-declarative-dev` and the `qml6-module-qtquick*` modules below |
+| libarchive | `libarchive` | `libarchive-dev` |
+| libsecret (optional) | `libsecret` | `libsecret-1-dev` |
+| CMake 3.21+, a C++20 compiler, pkg-config | `cmake base-devel` | `cmake build-essential pkg-config` |
+
+On Ubuntu, running it also needs `qml6-module-qtquick qml6-module-qtquick-window qml6-module-qtquick-controls
+qml6-module-qtquick-templates qml6-module-qtquick-layouts qml6-module-qtqml-workerscript`.
+
+Without libsecret, build with `-DLOUHOS_WITH_KEYRING=OFF`.
+
+Fonts: **JetBrainsMono Nerd Font** (`ttf-jetbrains-mono-nerd` on Arch) is required for the icons. Text uses
+**Google Sans** and falls back to your default font.
+
+Minecraft 1.12 and older also need `xorg-xrandr` on some systems. Louhos supports 64-bit x86 only.
+
+## Installing
+
+```sh
+git clone https://github.com/Su0pp/Louhos.git
+cd Louhos
+cmake -S . -B build -DCMAKE_BUILD_TYPE=Release -DCMAKE_INSTALL_PREFIX=/usr
+cmake --build build -j$(nproc)
+./build/louhos                  # try it
+sudo cmake --install build      # install it
+```
+
+## Where things are kept
+
+| Path | Contents |
+|---|---|
+| `~/.local/share/louhos/instances/` | Your instances. The game's folder is `minecraft/` inside each one |
+| `~/.local/share/louhos/{versions,libraries,assets,java}/` | Downloaded files, shared by all instances |
+| `~/.config/louhos/louhos.conf` | Settings |
+
+`LOUHOS_DATA_DIR` moves the first two somewhere else.
+
+If you close the window while a game is running, Louhos stays in the background until the game ends.
+
+## Tests
+
+```sh
+cmake -S . -B build-tests -DLOUHOS_TESTS=ON
+cmake --build build-tests -j$(nproc)
+ctest --test-dir build-tests --output-on-failure
+```
+
+They use a stand-in server on your own computer and temporary folders.
+
+## License
+
+Louhos is free software, released under the [GNU General Public License v3.0](LICENSE) or (at your option) any
+later version.
+
+---
+
+**NOT AN OFFICIAL MINECRAFT PRODUCT. NOT APPROVED BY OR ASSOCIATED WITH MOJANG OR MICROSOFT.**
