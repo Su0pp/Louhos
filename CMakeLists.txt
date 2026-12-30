@@ -1,11 +1,11 @@
 cmake_minimum_required(VERSION 3.21)
-project(louhos VERSION 0.2.1 LANGUAGES CXX)
+project(louhos VERSION 0.3.0 LANGUAGES CXX)
 
 set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
 set(CMAKE_AUTOMOC ON)
 
-find_package(Qt6 6.4 REQUIRED COMPONENTS Core Gui Network Qml Quick QuickControls2)
+find_package(Qt6 6.4 REQUIRED COMPONENTS Core DBus Gui Network Qml Quick QuickControls2)
 qt_standard_project_setup()
 find_package(PkgConfig REQUIRED)
 pkg_check_modules(LIBARCHIVE REQUIRED IMPORTED_TARGET libarchive)
@@ -15,7 +15,7 @@ if(LOUHOS_WITH_KEYRING)
 endif()
 
 set(QML_NAMES Main Theme Icons Format Label Tile Field Segmented MemorySlider Dialog_ LookPicker PlayButton ProgressLine
-    Snackbar IconButton M3Button ScrollBarM3 TipM3 WheelScroller SettingRow SettingField Switch_ ProjectIcon LoaderPicker ContentTab BrowsePage VersionPicker NewInstanceDialog
+    Snackbar IconButton M3Button ScrollBarM3 TipM3 WheelScroller SettingRow SettingField Switch_ ProjectIcon LoaderPicker ContentTab BrowsePage PackDialog ImportPage FabMenu VersionPicker NewInstanceDialog
     LibraryPage InstancePage AccountsPage SettingsPage)
 foreach(n IN LISTS QML_NAMES)
     list(APPEND QML_PATHS qml/${n}.qml)
@@ -42,11 +42,13 @@ qt_add_qml_module(louhos
         src/loaders.h src/loaders.cpp
         src/content.h src/content.cpp
         src/modrinth.h src/modrinth.cpp
+        src/filepicker.h src/filepicker.cpp
+        src/packs.h src/packs.cpp
         src/core.h src/core.cpp
     QML_FILES ${QML_PATHS}
 )
 target_include_directories(louhos PRIVATE src)
-target_link_libraries(louhos PRIVATE Qt6::Core Qt6::Gui Qt6::Network Qt6::Qml Qt6::Quick Qt6::QuickControls2 PkgConfig::LIBARCHIVE)
+target_link_libraries(louhos PRIVATE Qt6::Core Qt6::DBus Qt6::Gui Qt6::Network Qt6::Qml Qt6::Quick Qt6::QuickControls2 PkgConfig::LIBARCHIVE)
 target_compile_definitions(louhos PRIVATE LOUHOS_VERSION="${PROJECT_VERSION}")
 if(LOUHOS_WITH_KEYRING)
     target_link_libraries(louhos PRIVATE PkgConfig::SECRET)

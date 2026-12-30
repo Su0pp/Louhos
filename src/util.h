@@ -7,6 +7,7 @@
 #include <QString>
 #include <QUrl>
 #include <QVector>
+#include <functional>
 
 // One file to have on disk, and what it must hash to.
 struct FileTask {
@@ -38,6 +39,8 @@ bool isSha1(const QString &s);
 // as /host/path.
 QNetworkRequest request(const QUrl &url);
 QString bytes(qint64 n);
+// Unpacks the files that target() gives a place for. Returns what went wrong, or nothing.
+QString extractZip(const QString &file, const std::function<QString(const QString &name)> &target);
 bool trash(const QString &path);
 // Chosen files from a zip or jar, by name. Anything over 4 MB is left out.
 QHash<QString, QByteArray> readZip(const QString &file, const QStringList &names);

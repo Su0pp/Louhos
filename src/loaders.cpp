@@ -3,6 +3,7 @@
 #include <QJsonArray>
 #include <QJsonDocument>
 #include <QNetworkReply>
+#include <QPointer>
 #include <QRegularExpression>
 
 QVariant LoaderList::data(const QModelIndex &i, int role) const
@@ -90,6 +91,18 @@ void LoaderList::get(const QUrl &url, const std::function<void(int, const QByteA
         if (r->error() == QNetworkReply::NoError) m_cache.insert(url, d);
         then(r->attribute(QNetworkRequest::HttpStatusCodeAttribute).toInt(), d,
              r->error() == QNetworkReply::NoError ? QString() : r->errorString());
+    });
+}
+
+void LoaderList::resolve(const QString &kind, const QString &game, const QString &version, QObject *context, const std::function<void(const QString &)> &then)
+{
+    if (kind != QLatin1String("forge")) { then(version); return; }
+    QPointer<QObject> c(context);
+    get(QUrl(QStringLiteral("https://files.minecraftforge.net/net/minecraftforge/forge/maven-metadata.json")), [=](int, const QByteArray &d, const QString &) {
+        if (!c) return;
+        for (const Entry &e : parse(kind, game, d))
+            if (e.version == version || e.version.section(u'-', 0, 0) == version) { then(e.version); return; }
+        then(version);
     });
 }
 

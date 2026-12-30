@@ -17,6 +17,8 @@ ApplicationWindow {
 
     function openInstance(id, tab) { page = "library"; openId = id; if (tab) instancePage.tab = tab }
 
+    function home() { page = "library"; openId = "" }
+
     // A running game keeps Louhos alive in the background so its playtime and log aren't lost.
     onClosing: close => {
         if (Core.running > 0) { close.accepted = false; win.hide() }
@@ -37,6 +39,7 @@ ApplicationWindow {
     }
     Shortcut { sequence: "Ctrl+N"; onActivated: { win.page = "library"; newDialog.start() } }
     Shortcut { sequence: "Ctrl+,"; onActivated: win.page = "settings" }
+    Shortcut { sequence: "Escape"; enabled: win.page === "modpacks" || win.page === "import"; onActivated: win.home() }
     Shortcut { sequence: "Escape"; enabled: win.openId !== "" && win.page === "library"; onActivated: if (instancePage.browsing) instancePage.browsing = false; else win.openId = "" }
     Shortcut { sequence: "Ctrl+Q"; onActivated: win.close() }
 
@@ -45,7 +48,7 @@ ApplicationWindow {
         property string icon
         property string text
         property string to
-        readonly property bool on: win.page === to
+        readonly property bool on: win.page === to || (to === "library" && (win.page === "modpacks" || win.page === "import"))
         width: rail.width
         height: 64
         activeFocusOnTab: true
@@ -90,23 +93,11 @@ ApplicationWindow {
         width: 92
         y: 16
         spacing: 8
-        // M3 floating action button
-        Rectangle {
+        FabMenu {
             anchors.horizontalCenter: parent.horizontalCenter
-            width: 56; height: 56
-            radius: fab.pressed ? 28 : Theme.radiusLg
-            color: Theme.secondaryContainer
-            activeFocusOnTab: true
-            border.width: activeFocus ? 2 : 0
-            border.color: Theme.primary
-            Keys.onReturnPressed: newDialog.start()
-            Keys.onSpacePressed: newDialog.start()
-            Accessible.role: Accessible.Button
-            Accessible.name: qsTr("New instance")
-            Behavior on radius { NumberAnimation { duration: Theme.durFastSpatial; easing.type: Easing.BezierSpline; easing.bezierCurve: Theme.curveFastSpatial } }
-            Text { anchors.centerIn: parent; text: Icons.plus; font.family: Theme.iconFont; font.pixelSize: 26; color: Theme.secondaryContainerText }
-            MouseArea { id: fab; anchors.fill: parent; hoverEnabled: true; cursorShape: Qt.PointingHandCursor; onClicked: { win.page = "library"; newDialog.start() } }
-            TipM3 { visible: fab.containsMouse; text: qsTr("New instance (Ctrl+N)"); x: parent.width + 8; y: 14 }
+            onBlank: { win.home(); newDialog.start() }
+            onModpack: { win.page = "modpacks"; packPage.start("modpack") }
+            onBringIn: { win.page = "import"; Core.packs.scan() }
         }
         Item { width: 1; height: 8 }
         RailItem { icon: Icons.cube; text: qsTr("Library"); to: "library" }
@@ -141,6 +132,22 @@ ApplicationWindow {
             onBack: win.openId = ""
             onDeleteWanted: id => { confirm.instanceId = id; confirm.name = Core.instances.get(id).name; confirm.open() }
         }
+        BrowsePage {
+            id: packPage
+            anchors.fill: parent
+            opacity: win.page === "modpacks" ? 1 : 0
+            visible: opacity > 0
+            PageFade on opacity {}
+            onBack: win.home()
+            onPackWanted: (id, name) => packDialog.start(id, name)
+        }
+        ImportPage {
+            anchors.fill: parent
+            opacity: win.page === "import" ? 1 : 0
+            visible: opacity > 0
+            PageFade on opacity {}
+            onBack: win.home()
+        }
         AccountsPage {
             anchors.fill: parent
             opacity: win.page === "accounts" ? 1 : 0
@@ -164,6 +171,15 @@ ApplicationWindow {
         }
     }
 
+    // A modpack file dropped anywhere but on a list of mods
+    DropArea {
+        anchors.fill: parent
+        z: -1
+        keys: ["text/uri-list"]
+        onEntered: d => { d.accepted = d.hasUrls && d.urls.some(u => u.toString().toLowerCase().endsWith(".mrpack")) }
+        onDropped: d => { win.home(); Core.packs.installUrls(d.urls); d.accept(Qt.CopyAction) }
+    }
+    PackDialog { id: packDialog; onInstalling: win.home() }
     NewInstanceDialog { id: newDialog; onCreated: id => win.openInstance(id, "mod") }
 
     Dialog_ {

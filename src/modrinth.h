@@ -41,6 +41,10 @@ public:
     Q_INVOKABLE void loadMore();
     Q_INVOKABLE void retry() { search(true); }
     Q_INVOKABLE void install(const QString &project);
+    Q_INVOKABLE void update(const QString &project); // to the version Content found
+    Q_INVOKABLE void updateAll();
+    Q_PROPERTY(bool updating READ updating NOTIFY stateChanged)
+    bool updating() const { return m_updating > 0; }
     Q_INVOKABLE void openPage(const QString &project) const;
 
     static QStringList loadersFor(const QString &kind, const QString &loader);
@@ -60,6 +64,8 @@ private:
         QStringList loaders;
         QVector<Want> queue;
         QSet<QString> have;
+        QSet<QString> replacing; // projects being updated
+        QString staging;         // everything lands here first, then moves in together
         QVector<QJsonObject> versions;
         std::unique_ptr<Downloader> dl;
     };
@@ -68,6 +74,7 @@ private:
 
     void search(bool fresh);
     void get(const QString &path, const QList<QPair<QString, QString>> &query, const Reply &then);
+    void updateTo(const QHash<QString, QString> &versions);
     void step(const JobPtr &j);
     void take(const JobPtr &j, const QJsonObject &version);
     void fetch(const JobPtr &j);
@@ -84,4 +91,5 @@ private:
     QTimer m_typing;
     QHash<QString, JobPtr> m_jobs; // instance/project
     QSet<QString> m_installed;
+    int m_updating = 0;
 };

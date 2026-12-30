@@ -28,6 +28,10 @@ QtObject {
     readonly property string shader:   g(0xF00E0)
     readonly property string web:      g(0xF03CC)
 
+    readonly property string box:      g(0xF03D6)
+    readonly property string importIn: g(0xF02FA)
+    readonly property string update:   g(0xF06B0)
+
     // What an instance can look like
     readonly property var art: [0xF08B7, 0xF04E5, 0xF01A7, 0xF0531, 0xF011A, 0xF024A, 0xF0238, 0xF0463, 0xF01C8, 0xF018B,
                                 0xF0CC6, 0xF023A, 0xF07DF, 0xF0594, 0xF0717, 0xF0498].map(c => g(c))

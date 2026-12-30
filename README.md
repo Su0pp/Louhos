@@ -26,6 +26,11 @@ account that owns Minecraft: Java Edition. Without one, only Minecraft's own dem
 - Mods, resource packs and shaders from [Modrinth](https://modrinth.com), showing only what fits the instance and
   installing the other mods they need
 - Turning mods off and on, removing them, and dropping in files of your own, which are looked up on Modrinth by checksum
+- Modpacks from Modrinth or from an `.mrpack` file, each as an instance of its own
+- Updates for mods, resource packs and shaders, one at a time or all together. Replaced files go to the Trash, and mods
+  that aren't made for the instance's Minecraft version are marked
+- Importing instances from Prism Launcher, MultiMC and the official launcher, with worlds, mods and settings. They are
+  copied; the originals aren't changed
 - The Java version each Minecraft version asks for, downloaded from Mojang
 - Every downloaded game file checked against its published checksum where there is one, and a repair button that checks them again
 - Sign-in with Microsoft in your browser, with more than one account
@@ -37,9 +42,9 @@ account that owns Minecraft: Java Edition. Without one, only Minecraft's own dem
 - [x] **1. The basics:** instances, downloads, Java, Microsoft sign-in
 - [x] **2. Mods:** Fabric, NeoForge, Forge and Quilt; finding and installing mods, shaders and resource packs
       from Modrinth, with the other mods they need
-- [ ] **3. Modpacks:** installing them from Modrinth, updating mods, importing instances from Prism Launcher
+- [x] **3. Modpacks:** installing them from Modrinth, updating mods, importing instances from Prism Launcher
       and the official launcher
-- [ ] **4. Around the game:** worlds and backups, screenshots, help with reading crashes
+- [ ] **4. Around the game:** worlds and backups, screenshots, help with reading crashes, updating a whole modpack
 - [ ] **5. Integration:** starting instances from [Pelihalli](https://github.com/Su0pp/Pelihalli), colours from the wallpaper
 
 ## Sign-in and privacy
@@ -52,7 +57,7 @@ permission, Xbox Live sign-in (`XboxLive.signin`), and for staying signed in (`o
 
 The sign-in is kept in your desktop's keyring, or in a file only you can read if there is no keyring. It is sent
 only to Microsoft, Xbox Live and Minecraft services. Louhos has no server of its own and collects no data. Mod
-searches go to Modrinth without your account.
+searches, and the checksums of installed mods when looking for updates, go to Modrinth without your account.
 Signing out in Louhos deletes it from your computer. You can also remove Louhos' access at
 [account.live.com/consent/Manage](https://account.live.com/consent/Manage).
 
@@ -70,6 +75,8 @@ On Ubuntu, running it also needs `qml6-module-qtquick qml6-module-qtquick-window
 qml6-module-qtquick-templates qml6-module-qtquick-layouts qml6-module-qtqml-workerscript`.
 
 Without libsecret, build with `-DLOUHOS_WITH_KEYRING=OFF`.
+
+Opening files and folders uses the system's file picker through `xdg-desktop-portal`.
 
 Fonts: **JetBrainsMono Nerd Font** (`ttf-jetbrains-mono-nerd` on Arch) is required for the icons. Text uses
 **Google Sans** and falls back to your default font.

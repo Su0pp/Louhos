@@ -23,12 +23,15 @@ class Content : public QAbstractListModel
     Q_PROPERTY(QString instance READ instance WRITE setInstance NOTIFY placeChanged)
     Q_PROPERTY(QString kind READ kind WRITE setKind NOTIFY placeChanged) // mod, resourcepack, shader
     Q_PROPERTY(int count READ count NOTIFY loaded)
+    Q_PROPERTY(int updates READ updates NOTIFY updatesChanged) // how many have a newer version
     Q_PROPERTY(bool busy READ busy NOTIFY loaded)
 public:
     struct Item {
         QString file; // as on disk
         bool enabled = true;
-        QString name, version, modId, project, icon, sha1;
+        QString name, version, modId, project, versionId, icon, sha1, channel;
+        QStringList games, loaders;
+        bool details = false; // the index knows games and channel
         QStringList requires_;
         qint64 size = 0;
     };
@@ -38,6 +41,10 @@ public:
     QVariant data(const QModelIndex &i, int role) const override;
     QHash<int, QByteArray> roleNames() const override;
     int count() const { return int(m_items.size()); }
+    struct Update { QString version, number; };
+    int updates() const { return int(m_updates.size()); }
+    QHash<QString, Update> updateList() const { return m_updates; } // by project
+    QString fileOf(const QString &project) const;
     bool busy() const { return m_busy; }
     QString instance() const { return m_instance; }
     void setInstance(const QString &id);
@@ -53,6 +60,7 @@ public:
     static QString folder(const QString &kind);
     static QString indexFile(const QString &instance);
     static QJsonObject readIndex(const QString &instance);
+    static QJsonObject indexEntry(const QJsonObject &version, const QJsonObject &project, const QString &sha1);
     static bool addToIndex(const QString &instance, const QJsonObject &entries);
     static QSet<QString> installedProjects(const QString &instance);
     static Item read(const QString &path, const QString &kind); // what the file says about itself
@@ -61,17 +69,22 @@ public:
 signals:
     void placeChanged();
     void loaded();
+    void updatesChanged();
     void message(const QString &text, bool error);
 
 private:
     void scan();
     void identify();
+    void checkUpdates();
+    void post(const QString &path, const QJsonObject &body, const std::function<void(const QJsonObject &)> &then);
     QString dir(const QString &kind) const;
     QNetworkAccessManager *m_net;
     InstanceStore *m_store;
     QString m_instance, m_kind = QStringLiteral("mod");
     QVector<Item> m_items;
     QStringList m_modIds;
+    QHash<QString, Update> m_updates;
+    QString m_checked; // what the last look for updates was about
     QSet<QString> m_asked; // files Modrinth was already asked about
     QFileSystemWatcher m_watch;
     QTimer m_debounce;

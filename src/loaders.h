@@ -34,6 +34,9 @@ public:
     Q_INVOKABLE void look(const QString &kind, const QString &game);
     Q_INVOKABLE static QString title(const QString &kind);
 
+    // Other launchers leave out the last part of some old Forge versions. Finds the full one.
+    void resolve(const QString &kind, const QString &game, const QString &version, QObject *context, const std::function<void(const QString &)> &then);
+
     static QString neoForgeGame(const QString &version); // 21.1.5 -> 1.21.1, 26.3.0.101 -> 26.3
     static QVector<Entry> parse(const QString &kind, const QString &game, const QByteArray &list, const QByteArray &promotions = {});
     static QUrl profileUrl(const QString &kind, const QString &game, const QString &version);   // fabric, quilt

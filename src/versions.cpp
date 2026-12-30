@@ -36,6 +36,8 @@ VersionList::Entry VersionList::find(const QString &id) const
     return {};
 }
 
+QString VersionList::latest(bool snapshot) const { return snapshot && !m_all.isEmpty() ? m_all.first().id : m_latest; } // newest first
+
 void VersionList::setSearch(const QString &s) { if (s != m_search) { m_search = s; filter(); } }
 void VersionList::setKind(const QString &k) { if (k != m_kind) { m_kind = k; filter(); } }
 

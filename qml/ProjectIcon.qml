@@ -14,7 +14,7 @@ Rectangle {
     Text {
         visible: pic.status !== Image.Ready
         anchors.centerIn: parent
-        text: root.kind === "shader" ? Icons.shader : root.kind === "resourcepack" ? Icons.brush : Icons.puzzle
+        text: root.kind === "modpack" ? Icons.box : root.kind === "shader" ? Icons.shader : root.kind === "resourcepack" ? Icons.brush : Icons.puzzle
         font.family: Theme.iconFont
         font.pixelSize: root.width * 0.5
         color: Theme.dark5

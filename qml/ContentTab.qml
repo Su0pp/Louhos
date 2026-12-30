@@ -14,7 +14,23 @@ Item {
     readonly property string what: mods ? qsTr("mods") : content.kind === "shader" ? qsTr("shaders") : qsTr("resource packs")
 
     Rectangle {
-        anchors.fill: parent
+        id: banner
+        visible: root.content.updates > 0 || Core.modrinth.updating
+        width: parent.width
+        height: visible ? 56 : 0
+        radius: Theme.radiusLgx
+        color: Theme.tertiaryContainer
+        Text { x: 20; anchors.verticalCenter: parent.verticalCenter; text: Icons.update; font.family: Theme.iconFont; font.pixelSize: 20; color: Theme.tertiary }
+        Label {
+            x: 54; anchors.verticalCenter: parent.verticalCenter
+            text: Core.modrinth.updating ? qsTr("Updating") : root.content.updates === 1 ? qsTr("1 update") : qsTr("%1 updates").arg(root.content.updates)
+            font.pixelSize: 14; font.weight: Font.Medium
+        }
+        ProgressLine { visible: Core.modrinth.updating; anchors { right: parent.right; rightMargin: 20; verticalCenter: parent.verticalCenter } width: 180 }
+        M3Button { visible: !Core.modrinth.updating; anchors { right: parent.right; rightMargin: 8; verticalCenter: parent.verticalCenter } text: qsTr("Update all"); onClicked: Core.modrinth.updateAll() }
+    }
+    Rectangle {
+        anchors { left: parent.left; right: parent.right; top: banner.bottom; topMargin: banner.visible ? 10 : 0; bottom: parent.bottom }
         radius: Theme.radiusLgx
         color: drop.containsDrag ? Theme.primaryContainer : list.count ? "transparent" : Theme.surfaceContainerLow
         Behavior on color { ColorAnimation { duration: Theme.durEffects } }
@@ -46,6 +62,8 @@ Item {
                 required property string version
                 required property string icon
                 required property string project
+                required property string newer
+                required property bool fits
                 readonly property bool first: index === 0
                 readonly property bool last: index === list.count - 1
                 width: list.width
@@ -58,12 +76,18 @@ Item {
                     spacing: 3
                     opacity: row.on ? 1 : 0.5
                     Label { width: parent.width; text: row.name; font.pixelSize: 14; font.weight: Font.Medium; elide: Text.ElideRight }
-                    Label { width: parent.width; text: row.version || row.file; font.pixelSize: Theme.textSm; color: Theme.textVariant; elide: Text.ElideMiddle }
+                    Label {
+                        width: parent.width; font.pixelSize: Theme.textSm; elide: Text.ElideRight
+                        color: row.newer ? Theme.tertiary : row.fits ? Theme.textVariant : Theme.yellow
+                        text: row.newer ? qsTr("%1 to %2").arg(row.version).arg(row.newer) : row.fits ? row.version || row.file
+                            : qsTr("%1, not made for %2").arg(row.version).arg(Format.versionLine(root.game.version, root.game.loader, ""))
+                    }
                 }
                 Row {
                     id: buttons
                     anchors { right: parent.right; rightMargin: 16; verticalCenter: parent.verticalCenter }
                     spacing: 6
+                    IconButton { visible: row.newer !== ""; enabled: !Core.modrinth.updating; icon: Icons.update; iconColor: Theme.tertiary; tip: qsTr("Update"); onClicked: Core.modrinth.update(row.project) }
                     IconButton { visible: row.project !== ""; icon: Icons.web; tip: qsTr("Its page on Modrinth"); onClicked: Core.modrinth.openPage(row.project) }
                     IconButton { icon: Icons.trash; tip: qsTr("Move to Trash"); onClicked: root.content.remove(row.file) }
                     Switch_ { visible: root.mods; anchors.verticalCenter: parent.verticalCenter; on: row.on; Accessible.name: row.name; onToggled: root.content.setEnabled(row.file, !row.on) }

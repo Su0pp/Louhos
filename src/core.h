@@ -6,6 +6,7 @@
 #include "instances.h"
 #include "loaders.h"
 #include "modrinth.h"
+#include "packs.h"
 #include "versions.h"
 #include <QElapsedTimer>
 #include <QProcess>
@@ -26,6 +27,7 @@ class Core : public QObject
     Q_PROPERTY(LoaderList *loaders READ loaders CONSTANT)
     Q_PROPERTY(Content *content READ content CONSTANT)
     Q_PROPERTY(Modrinth *modrinth READ modrinth CONSTANT)
+    Q_PROPERTY(Packs *packs READ packs CONSTANT)
     Q_PROPERTY(Accounts *accounts READ accounts CONSTANT)
     Q_PROPERTY(int running READ running NOTIFY runningChanged) // games open right now
     Q_PROPERTY(int systemMemoryMb READ systemMemoryMb CONSTANT)
@@ -43,6 +45,7 @@ public:
     LoaderList *loaders() { return &m_loaders; }
     Content *content() { return &m_content; }
     Modrinth *modrinth() { return &m_modrinth; }
+    Packs *packs() { return &m_packs; }
     Accounts *accounts() { return &m_accounts; }
     int running() const;
     int systemMemoryMb() const;
@@ -84,6 +87,7 @@ private:
     LoaderList m_loaders;
     Content m_content;
     Modrinth m_modrinth;
+    Packs m_packs;
     Accounts m_accounts;
     QHash<QString, Run> m_runs;
     QHash<QString, GameLog *> m_logs;

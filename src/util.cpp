@@ -150,4 +150,33 @@ int compareVersions(const QString &a, const QString &b)
     return 0;
 }
 
+QString extractZip(const QString &file, const std::function<QString(const QString &)> &target)
+{
+    QString error;
+    archive *a = archive_read_new();
+    archive_read_support_format_zip(a);
+    if (archive_read_open_filename(a, QFile::encodeName(file).constData(), 65536) != ARCHIVE_OK) error = QString::fromUtf8(archive_error_string(a));
+    archive_entry *e = nullptr;
+    while (error.isEmpty()) {
+        const int r = archive_read_next_header(a, &e);
+        if (r == ARCHIVE_EOF) break;
+        if (r != ARCHIVE_OK && r != ARCHIVE_WARN) { error = QString::fromUtf8(archive_error_string(a)); break; }
+        const char *raw = archive_entry_pathname(e);
+        if (!raw || archive_entry_filetype(e) != AE_IFREG) continue; // no links
+        const QString to = target(QFile::decodeName(raw));
+        if (to.isEmpty()) continue;
+        QDir().mkpath(QFileInfo(to).path());
+        QSaveFile f(to);
+        if (!f.open(QIODevice::WriteOnly)) { error = QStringLiteral("couldn't write %1").arg(to); break; }
+        char buf[65536];
+        la_ssize_t n;
+        while ((n = archive_read_data(a, buf, sizeof buf)) > 0)
+            if (f.write(buf, n) != n) break;
+        if (n != 0) error = QStringLiteral("it's damaged, or the disk is full");
+        else if (!f.commit()) error = QStringLiteral("couldn't write %1").arg(to);
+    }
+    archive_read_free(a);
+    return error;
+}
+
 }

@@ -11,6 +11,8 @@ static QString root() { return Util::path(QStringLiteral("instances")); }
 static QString file(const QString &id) { return root() + QLatin1Char('/') + id + QStringLiteral("/instance.json"); }
 QString Instance::gameDir() const { return root() + QLatin1Char('/') + id + QStringLiteral("/minecraft"); }
 
+static const QString Unfinished = QStringLiteral("/.unfinished");
+
 static const char *const Roles[] = { "instanceId", "name", "version", "type", "colour", "iconIndex", "lastPlayed", "playSeconds",
                                      "memoryMb", "width", "height", "javaPath", "javaArgs", "wrapper", "loader", "loaderVersion", "state_", "progress", "status" };
 
@@ -19,6 +21,10 @@ InstanceStore::InstanceStore(QObject *parent) : QAbstractListModel(parent)
     for (const QString &id : QDir(root()).entryList(QDir::Dirs | QDir::NoDotAndDotDot)) {
         bool ok = false;
         const QJsonObject o = Util::readJson(file(id), &ok);
+        if (QFileInfo::exists(root() + u'/' + id + Unfinished)) { // Louhos was closed halfway
+            QDir(root() + u'/' + id).removeRecursively();
+            continue;
+        }
         if (!ok) continue;
         auto s = [&o](const char *k) { return o.value(QLatin1String(k)).toString(); };
         Instance i;
@@ -39,6 +45,8 @@ InstanceStore::InstanceStore(QObject *parent) : QAbstractListModel(parent)
         i.javaPath = s("javaPath");
         i.javaArgs = s("javaArgs");
         i.wrapper = s("wrapper");
+        i.pack = s("pack");
+        i.packVersion = s("packVersion");
         m_list << i;
     }
     // Last played first; never played by when they were made.
@@ -123,6 +131,55 @@ QString InstanceStore::create(const QString &name, const QString &version, const
     return i.id;
 }
 
+QString InstanceStore::begin(const Instance &in)
+{
+    Instance i = in;
+    const QString base = slug(i.name);
+    i.id = base;
+    for (int n = 2; QFileInfo::exists(root() + u'/' + i.id); ++n) i.id = base + u'-' + QString::number(n);
+    if (!i.created.isValid()) i.created = QDateTime::currentDateTimeUtc();
+    i.state = QStringLiteral("preparing");
+    QString error;
+    if (!Util::writeFile(root() + u'/' + i.id + Unfinished, "", &error)) { emit failed(error); return {}; }
+    QDir().mkpath(i.gameDir());
+    beginInsertRows({}, 0, 0);
+    m_list.prepend(i);
+    endInsertRows();
+    emit countChanged();
+    return i.id;
+}
+
+void InstanceStore::set(const Instance &in)
+{
+    const int n = index(in.id);
+    if (n < 0) return;
+    const Instance old = m_list.at(n);
+    m_list[n] = in;
+    m_list[n].state = old.state;
+    m_list[n].progress = old.progress;
+    m_list[n].status = old.status;
+    touch(n);
+}
+
+void InstanceStore::finish(const QString &id)
+{
+    const int n = index(id);
+    if (n < 0) return;
+    if (save(m_list.at(n))) QFile::remove(root() + u'/' + id + Unfinished);
+    setState(id, QStringLiteral("idle"));
+}
+
+void InstanceStore::discard(const QString &id)
+{
+    const int n = index(id);
+    if (n < 0 || !QFileInfo::exists(root() + u'/' + id + Unfinished)) return;
+    beginRemoveRows({}, n, n);
+    m_list.removeAt(n);
+    endRemoveRows();
+    emit countChanged();
+    QDir(root() + u'/' + id).removeRecursively();
+}
+
 bool InstanceStore::save(const Instance &i)
 {
     QString error;
@@ -132,7 +189,8 @@ bool InstanceStore::save(const Instance &i)
                             { "created", i.created.toString(Qt::ISODate) }, { "lastPlayed", i.lastPlayed.toString(Qt::ISODate) },
                             { "playSeconds", i.playSeconds }, { "memoryMb", i.memoryMb }, { "windowWidth", i.width },
                             { "windowHeight", i.height }, { "javaPath", i.javaPath }, { "javaArgs", i.javaArgs }, { "wrapper", i.wrapper },
-                            { "loader", i.loader }, { "loaderVersion", i.loaderVersion } };
+                            { "loader", i.loader }, { "loaderVersion", i.loaderVersion },
+                            { "pack", i.pack }, { "packVersion", i.packVersion } };
     for (auto it = mine.begin(); it != mine.end(); ++it) o.insert(it.key(), it.value());
     if (Util::writeJson(file(i.id), o, &error)) return true;
     emit failed(error);

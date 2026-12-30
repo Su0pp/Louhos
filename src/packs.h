@@ -1,0 +1,93 @@
+#pragma once
+#include "downloader.h"
+#include "instances.h"
+#include <QJsonObject>
+#include <QObject>
+#include <QVariantList>
+#include <atomic>
+#include <functional>
+#include <memory>
+#include <qqmlregistration.h>
+
+class LoaderList;
+class VersionList;
+
+// New instances made from something: a Modrinth modpack (.mrpack), or another launcher's instance.
+class Packs : public QObject
+{
+    Q_OBJECT
+    QML_ELEMENT
+    QML_UNCREATABLE("Core.packs")
+    // The versions of the modpack being looked at: { id, name, games, loaders, date, stable }
+    Q_PROPERTY(QVariantList versions READ versions NOTIFY versionsChanged)
+    Q_PROPERTY(bool busy READ busy NOTIFY versionsChanged)
+    Q_PROPERTY(QString error READ error NOTIFY versionsChanged)
+    // Instances of other launchers on this computer: { launcher, name, line, note, folder, imported }
+    Q_PROPERTY(QVariantList found READ found NOTIFY foundChanged)
+    Q_PROPERTY(bool scanning READ scanning NOTIFY foundChanged)
+public:
+    struct Found {
+        QString launcher, note, folder; // folder: the game's own
+        bool official = false;          // shares its folder with the launcher's files
+        Instance instance;
+    };
+    Packs(QNetworkAccessManager *net, InstanceStore *store, LoaderList *loaders, VersionList *versions, QObject *parent = nullptr);
+    ~Packs() override;
+
+    QVariantList versions() const { return m_versions; }
+    bool busy() const { return m_busy; }
+    QString error() const { return m_error; }
+    QVariantList found() const;
+    bool scanning() const { return m_scanning; }
+
+    Q_INVOKABLE void look(const QString &project);
+    Q_INVOKABLE void install(const QString &project, const QString &title, const QString &version);
+    Q_INVOKABLE void installFile(const QString &path);
+    Q_INVOKABLE void pickFile();
+    Q_INVOKABLE void installUrls(const QList<QUrl> &urls); // dropped on the window
+
+    Q_INVOKABLE void scan();
+    Q_INVOKABLE void pickFolder();
+    Q_INVOKABLE void import(int row);
+    bool cancel(const QString &instance); // false: nothing of ours
+
+    // What another launcher has. Any folder of theirs will do.
+    static QVector<Found> readFolder(const QString &folder, const VersionList *versions);
+    static void readVersionId(const QString &id, Instance &i); // "fabric-loader-0.15.0-1.20.1"
+    static QString copyTree(const QString &from, const QString &to, bool official, const std::shared_ptr<std::atomic<bool>> &stop,
+                            const std::function<void(double)> &progress);
+
+signals:
+    void versionsChanged();
+    void foundChanged();
+    void message(const QString &text, bool error);
+    void created(const QString &instance); // appeared in the library
+
+private:
+    struct Job {
+        QString id, archive;
+        bool temporary = false;
+        std::unique_ptr<Downloader> dl;
+        std::shared_ptr<std::atomic<bool>> stop = std::make_shared<std::atomic<bool>>(false);
+    };
+    using JobPtr = std::shared_ptr<Job>;
+    JobPtr begin(const Instance &i);
+    void openArchive(const JobPtr &j);
+    void gotIndex(const JobPtr &j, const QJsonObject &index);
+    void unpack(const JobPtr &j);
+    void fail(const JobPtr &j, const QString &why);
+    void done(const JobPtr &j);
+    void clean(const JobPtr &j);
+
+    QNetworkAccessManager *m_net;
+    InstanceStore *m_store;
+    LoaderList *m_loaders;
+    VersionList *m_list;
+    QVariantList m_versions;
+    QString m_project, m_error;
+    bool m_busy = false, m_scanning = false;
+    QVector<Found> m_found;
+    QSet<QString> m_imported;
+    QStringList m_extra; // folders picked by hand
+    QHash<QString, JobPtr> m_jobs;
+};

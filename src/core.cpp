@@ -16,13 +16,14 @@ Core *Core::self = nullptr;
 
 Core::Core(QObject *parent)
     : QObject(parent), m_versions(&m_net), m_loaders(&m_net), m_content(&m_net, &m_instances),
-      m_modrinth(&m_net, &m_instances, &m_content),
+      m_modrinth(&m_net, &m_instances, &m_content), m_packs(&m_net, &m_instances, &m_loaders, &m_versions),
       m_accounts(&m_net, qEnvironmentVariable("LOUHOS_CLIENT_ID", QString::fromLatin1(ClientId)))
 {
     self = this;
     connect(&m_instances, &InstanceStore::failed, this, [this](const QString &m) { emit message(m, true, {}); });
     connect(&m_content, &Content::message, this, [this](const QString &t, bool e) { emit message(t, e, {}); });
     connect(&m_modrinth, &Modrinth::message, this, [this](const QString &t, bool e) { emit message(t, e, {}); });
+    connect(&m_packs, &Packs::message, this, [this](const QString &t, bool e) { emit message(t, e, {}); });
     m_versions.refresh();
 }
 
@@ -79,7 +80,7 @@ void Core::repair(const QString &id) { prepare(id, true); }
 void Core::prepare(const QString &id, bool verify)
 {
     const Instance *i = m_instances.find(id);
-    if (!i || m_runs.contains(id)) return;
+    if (!i || m_runs.contains(id) || i->state != QLatin1String("idle")) return;
     Run run;
     run.installer = new Installer(&m_net, this);
     m_runs.insert(id, run);
@@ -205,7 +206,7 @@ void Core::ended(const QString &id, int code, bool crashed)
 
 void Core::stop(const QString &id)
 {
-    if (!m_runs.contains(id)) return;
+    if (m_packs.cancel(id) || !m_runs.contains(id)) return;
     Run &r = m_runs[id];
     if (!r.process) { drop(id); return; }
     const qint64 pid = r.process->processId();

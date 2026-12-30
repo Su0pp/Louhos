@@ -8,21 +8,24 @@ Item {
     property var game: ({})
     property string kind: "mod"
     signal back
+    signal packWanted(string project, string name)
+    readonly property bool packs: kind === "modpack"
     readonly property var store: Core.modrinth
 
-    function start(k) { kind = k; store.open(game.instanceId, k); list.contentY = 0; search.forceActiveFocus() }
+    function start(k) { kind = k; store.open(game.instanceId || "", k); list.contentY = 0; search.forceActiveFocus() }
 
     IconButton { id: backButton; x: 18; y: 18; icon: Icons.back; tip: qsTr("Back"); onClicked: root.back() }
     Column {
         anchors { left: backButton.right; leftMargin: 10; verticalCenter: backButton.verticalCenter }
         spacing: 1
-        Label { text: root.kind === "mod" ? qsTr("Add mods") : root.kind === "shader" ? qsTr("Add shaders") : qsTr("Add resource packs"); font.pixelSize: 18; font.weight: Font.Medium }
+        Label { text: root.packs ? qsTr("Modpacks") : root.kind === "mod" ? qsTr("Add mods") : root.kind === "shader" ? qsTr("Add shaders") : qsTr("Add resource packs"); font.pixelSize: 18; font.weight: Font.Medium }
         Label {
             font.pixelSize: Theme.textSm
             color: Theme.textVariant
-            text: qsTr("For %1: Minecraft %2%3").arg(root.game.name || "").arg(root.game.version || "").arg(root.kind === "mod" && root.game.loader ? ", " + Core.loaders.title(root.game.loader) : "")
+            text: root.packs ? qsTr("Each one becomes an instance of its own") : qsTr("For %1: Minecraft %2%3").arg(root.game.name || "").arg(root.game.version || "").arg(root.kind === "mod" && root.game.loader ? ", " + Core.loaders.title(root.game.loader) : "")
         }
     }
+    M3Button { visible: root.packs; anchors { right: parent.right; rightMargin: 28; verticalCenter: backButton.verticalCenter } style: "tonal"; icon: Icons.folder; text: qsTr("Open a file"); onClicked: Core.packs.pickFile() }
     Field {
         id: search
         anchors { left: parent.left; right: parent.right; top: backButton.bottom; margins: 28; topMargin: 14 }
@@ -80,7 +83,7 @@ Item {
                     enabled: row.progress === ""
                     style: row.progress === "" ? "filled" : "tonal"
                     text: row.progress === "installed" ? qsTr("Installed") : row.progress === "installing" ? qsTr("Installing") : qsTr("Install")
-                    onClicked: root.store.install(row.project)
+                    onClicked: root.packs ? root.packWanted(row.project, row.title) : root.store.install(row.project)
                 }
             }
         }
@@ -100,7 +103,7 @@ Item {
             horizontalAlignment: Text.AlignHCenter
             wrapMode: Text.Wrap
             color: Theme.textVariant
-            text: root.store.error || qsTr("Nothing on Modrinth fits. Newer Minecraft versions can take a while to get their mods.")
+            text: root.store.error || (root.packs ? qsTr("No modpack matches") : qsTr("Nothing on Modrinth fits. Newer Minecraft versions can take a while to get their mods."))
         }
         M3Button { visible: root.store.error !== ""; anchors.horizontalCenter: parent.horizontalCenter; style: "tonal"; icon: Icons.refresh; text: qsTr("Try again"); onClicked: root.store.retry() }
     }

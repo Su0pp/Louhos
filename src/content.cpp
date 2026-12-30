@@ -1,5 +1,6 @@
 #include "content.h"
 #include "instances.h"
+#include "modrinth.h"
 #include "util.h"
 
 #include <QCoreApplication>
@@ -16,6 +17,7 @@
 #include <QRegularExpression>
 #include <QThreadPool>
 #include <QUrlQuery>
+#include <memory>
 
 static const QString Off = QStringLiteral(".disabled");
 static QString plain(const QString &file) { return file.endsWith(Off) ? file.chopped(Off.size()) : file; }
@@ -33,6 +35,19 @@ bool Content::addToIndex(const QString &id, const QJsonObject &entries)
     QJsonObject o = readIndex(id);
     for (auto it = entries.begin(); it != entries.end(); ++it) o.insert(it.key(), it.value());
     return Util::writeJson(indexFile(id), o);
+}
+
+// What's remembered about a file: v and p as Modrinth describes the version and its project.
+QJsonObject Content::indexEntry(const QJsonObject &v, const QJsonObject &p, const QString &sha1)
+{
+    QJsonArray needs;
+    for (const QJsonValue &d : v.value(QLatin1String("dependencies")).toArray())
+        if (d.toObject().value(QLatin1String("dependency_type")).toString() == QLatin1String("required"))
+            needs << d.toObject().value(QLatin1String("project_id")).toString();
+    return { { "project", v.value(QLatin1String("project_id")) }, { "version", v.value(QLatin1String("id")) }, { "number", v.value(QLatin1String("version_number")) },
+             { "channel", v.value(QLatin1String("version_type")) }, { "games", v.value(QLatin1String("game_versions")).toArray() },
+             { "loaders", v.value(QLatin1String("loaders")).toArray() }, { "title", p.value(QLatin1String("title")) }, { "icon", p.value(QLatin1String("icon_url")) },
+             { "sha1", sha1 }, { "requires", needs } };
 }
 
 QSet<QString> Content::installedProjects(const QString &id)
@@ -53,13 +68,16 @@ Content::Content(QNetworkAccessManager *net, InstanceStore *store, QObject *pare
     m_debounce.setSingleShot(true);
     m_debounce.setInterval(300);
     connect(&m_debounce, &QTimer::timeout, this, &Content::scan);
+    connect(store, &InstanceStore::instanceChanged, this, [this](const QString &id) {
+        if (id == m_instance) checkUpdates(); // another Minecraft version or loader
+    });
     connect(&m_watch, &QFileSystemWatcher::directoryChanged, &m_debounce, qOverload<>(&QTimer::start));
 }
 
 QHash<int, QByteArray> Content::roleNames() const
 {
     return { { Qt::UserRole, "file" }, { Qt::UserRole + 1, "on" }, { Qt::UserRole + 2, "name" }, { Qt::UserRole + 3, "version" },
-             { Qt::UserRole + 4, "icon" }, { Qt::UserRole + 5, "project" } };
+             { Qt::UserRole + 4, "icon" }, { Qt::UserRole + 5, "project" }, { Qt::UserRole + 6, "newer" }, { Qt::UserRole + 7, "fits" } };
 }
 
 QVariant Content::data(const QModelIndex &i, int role) const
@@ -73,6 +91,14 @@ QVariant Content::data(const QModelIndex &i, int role) const
     case 3: return x.version;
     case 4: return x.icon;
     case 5: return x.project;
+    case 6: return m_updates.value(x.project).number;
+    case 7: {
+        const Instance *in = m_store->find(m_instance);
+        if (!in || m_kind != QLatin1String("mod") || x.games.isEmpty()) return true;
+        const QStringList mine = Modrinth::loadersFor(m_kind, in->loader);
+        return x.games.contains(in->version)
+            && std::any_of(mine.cbegin(), mine.cend(), [&x](const QString &l) { return x.loaders.isEmpty() || x.loaders.contains(l); });
+    }
     }
     return {};
 }
@@ -86,6 +112,9 @@ void Content::setInstance(const QString &id)
 {
     if (id == m_instance) return;
     m_instance = id;
+    m_updates.clear();
+    m_checked.clear();
+    emit updatesChanged();
     m_modIds.clear();
     beginResetModel();
     m_items.clear();
@@ -98,6 +127,9 @@ void Content::setKind(const QString &k)
 {
     if (k == m_kind) return;
     m_kind = k;
+    m_updates.clear();
+    m_checked.clear();
+    emit updatesChanged();
     beginResetModel();
     m_items.clear();
     endResetModel();
@@ -203,6 +235,12 @@ void Content::scan()
             if (!o.isEmpty()) {
                 i.project = o.value(QLatin1String("project")).toString();
                 i.icon = o.value(QLatin1String("icon")).toString();
+                i.versionId = o.value(QLatin1String("version")).toString();
+                i.sha1 = o.value(QLatin1String("sha1")).toString();
+                i.channel = o.value(QLatin1String("channel")).toString();
+                i.details = o.contains(QLatin1String("games"));
+                for (const QJsonValue &g : o.value(QLatin1String("games")).toArray()) i.games << g.toString();
+                for (const QJsonValue &l : o.value(QLatin1String("loaders")).toArray()) i.loaders << l.toString();
                 const QString title = o.value(QLatin1String("title")).toString(), number = o.value(QLatin1String("number")).toString();
                 if (!title.isEmpty()) i.name = title;
                 if (!number.isEmpty()) i.version = number;
@@ -229,6 +267,7 @@ void Content::scan()
             self->m_busy = false;
             emit self->loaded();
             self->identify();
+            self->checkUpdates();
         }, Qt::QueuedConnection);
     });
 }
@@ -276,14 +315,7 @@ void Content::identify()
                         const QJsonObject v = it.value().toObject();
                         const QString pid = v.value(QLatin1String("project_id")).toString(), file = byHash.value(it.key());
                         if (file.isEmpty()) continue;
-                        QJsonArray needs;
-                        for (const QJsonValue &d : v.value(QLatin1String("dependencies")).toArray())
-                            if (d.toObject().value(QLatin1String("dependency_type")).toString() == QLatin1String("required"))
-                                needs << d.toObject().value(QLatin1String("project_id")).toString();
-                        entries.insert(file, QJsonObject{ { "project", pid }, { "version", v.value(QLatin1String("id")) },
-                                                          { "number", v.value(QLatin1String("version_number")) }, { "sha1", it.key() },
-                                                          { "title", projects.value(pid).value(QLatin1String("title")) },
-                                                          { "icon", projects.value(pid).value(QLatin1String("icon_url")) }, { "requires", needs } });
+                        entries.insert(file, indexEntry(v, projects.value(pid), it.key()));
                     }
                     if (!entries.isEmpty() && QFileInfo::exists(Util::path(QStringLiteral("instances/%1/instance.json").arg(id)))) {
                         addToIndex(id, entries);
@@ -341,3 +373,89 @@ void Content::addFiles(const QList<QUrl> &files)
 }
 
 void Content::openFolder() { if (!m_instance.isEmpty()) QDesktopServices::openUrl(QUrl::fromLocalFile(dir(m_kind))); }
+
+// ---- Newer versions
+
+QString Content::fileOf(const QString &project) const
+{
+    for (const Item &i : m_items)
+        if (i.project == project) return i.file;
+    return {};
+}
+
+void Content::post(const QString &path, const QJsonObject &body, const std::function<void(const QJsonObject &)> &then)
+{
+    QNetworkRequest q = Util::request(QUrl(QStringLiteral("https://api.modrinth.com/v2/") + path));
+    q.setHeader(QNetworkRequest::ContentTypeHeader, QStringLiteral("application/json"));
+    QNetworkReply *r = m_net->post(q, QJsonDocument(body).toJson(QJsonDocument::Compact));
+    connect(r, &QNetworkReply::finished, this, [r, then] {
+        r->deleteLater();
+        then(r->error() == QNetworkReply::NoError ? QJsonDocument::fromJson(r->readAll()).object() : QJsonObject());
+    });
+}
+
+void Content::checkUpdates()
+{
+    const Instance *in = m_store->find(m_instance);
+    if (!in || (m_kind == QLatin1String("mod") && in->loader.isEmpty())) return;
+    // Once for the same files on the same Minecraft version.
+    QStringList stable, any, bare;
+    QHash<QString, Item> byHash;
+    for (const Item &i : std::as_const(m_items)) {
+        if (i.project.isEmpty() || !Util::isSha1(i.sha1)) continue;
+        byHash.insert(i.sha1, i);
+        if (!i.details) bare << i.sha1;
+        (i.channel == QLatin1String("beta") || i.channel == QLatin1String("alpha") ? any : stable) << i.sha1;
+    }
+    QStringList all = stable + any;
+    all.sort();
+    const QString key = in->version + u'|' + in->loader + u'|' + QString::number(bare.size()) + u'|' + all.join(u',');
+    if (all.isEmpty() || key == m_checked) return;
+    m_checked = key;
+    const QString instance = m_instance, kind = m_kind;
+    auto current = [this, key, instance, kind] { return m_checked == key && m_instance == instance && m_kind == kind; };
+
+    if (!bare.isEmpty()) {
+        // Installed by an older Louhos, which didn't note what the file is made for.
+        post(QStringLiteral("version_files"), { { "algorithm", "sha1" }, { "hashes", QJsonArray::fromStringList(bare) } }, [=, this](const QJsonObject &found) {
+            QJsonObject idx = readIndex(instance), add;
+            for (auto it = idx.begin(); it != idx.end(); ++it) {
+                QJsonObject o = it.value().toObject();
+                const QString sha = o.value(QLatin1String("sha1")).toString();
+                if (o.contains(QLatin1String("games")) || !found.contains(sha)) continue;
+                const QJsonObject v = found.value(sha).toObject();
+                o.insert(QLatin1String("games"), v.value(QLatin1String("game_versions")).toArray());
+                o.insert(QLatin1String("loaders"), v.value(QLatin1String("loaders")).toArray());
+                o.insert(QLatin1String("channel"), v.value(QLatin1String("version_type")));
+                add.insert(it.key(), o);
+            }
+            if (!add.isEmpty() && m_store->find(instance)) addToIndex(instance, add);
+            if (!add.isEmpty() && current()) scan(); // and looks again with that known
+        });
+    }
+    auto found = std::make_shared<QHash<QString, Update>>();
+    auto waiting = std::make_shared<int>(0);
+    auto ask = [&](const QStringList &hashes, const QJsonArray &types) {
+        if (hashes.isEmpty()) return;
+        ++*waiting;
+        QJsonObject body{ { "algorithm", "sha1" }, { "hashes", QJsonArray::fromStringList(hashes) },
+                          { "loaders", QJsonArray::fromStringList(Modrinth::loadersFor(m_kind, in->loader)) }, { "game_versions", QJsonArray{ in->version } } };
+        if (!types.isEmpty()) body.insert(QLatin1String("version_types"), types);
+        post(QStringLiteral("version_files/update"), body, [=, this](const QJsonObject &o) {
+            for (auto it = o.begin(); it != o.end(); ++it) {
+                const QJsonObject v = it.value().toObject();
+                const Item have = byHash.value(it.key());
+                const QString id = v.value(QLatin1String("id")).toString();
+                if (!have.project.isEmpty() && !id.isEmpty() && id != have.versionId && Modrinth::mainFile(v).value(QLatin1String("hashes")).toObject()
+                                                                                             .value(QLatin1String("sha1")).toString() != have.sha1)
+                    found->insert(have.project, { id, v.value(QLatin1String("version_number")).toString() });
+            }
+            if (--*waiting > 0 || !current()) return;
+            m_updates = *found;
+            if (!m_items.isEmpty()) emit dataChanged(QAbstractListModel::index(0), QAbstractListModel::index(int(m_items.size()) - 1));
+            emit updatesChanged();
+        });
+    };
+    ask(stable, { "release" });
+    ask(any, {});
+}

@@ -8,6 +8,7 @@ Popup {
     parent: Overlay.overlay
     anchors.centerIn: parent
     modal: true
+    focus: true // so Escape reaches it
     padding: 24
     topPadding: 24 + (title ? 44 : 0)
     closePolicy: Popup.CloseOnEscape | Popup.CloseOnPressOutside
@@ -15,7 +16,7 @@ Popup {
     background: Rectangle {
         radius: Theme.radiusXl
         color: Theme.surfaceContainer
-        Label { x: 24; y: 22; text: root.title; font.pixelSize: Theme.textTitle; font.weight: Font.Medium }
+        Label { x: 24; y: 22; width: parent.width - 48; elide: Text.ElideRight; text: root.title; font.pixelSize: Theme.textTitle; font.weight: Font.Medium }
     }
     enter: Transition {
         NumberAnimation { property: "opacity"; from: 0; to: 1; duration: Theme.durEffects }

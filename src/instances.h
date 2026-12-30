@@ -10,6 +10,7 @@ struct Instance {
     int icon = 0;
     QDateTime created, lastPlayed;
     qint64 playSeconds = 0;
+    QString pack, packVersion; // Modrinth modpack it was made from
     int memoryMb = 0, width = 0, height = 0; // 0 = the default
     QString javaPath, javaArgs, wrapper;
     // Not saved
@@ -39,6 +40,11 @@ public:
     // Returns the new id, or nothing when the folder couldn't be made (see failed).
     Q_INVOKABLE QString create(const QString &name, const QString &version, const QString &type, int icon, const QString &colour,
                                const QString &loader = {}, const QString &loaderVersion = {});
+    // For modpacks and imports: shown while it's being filled, and gone again if that doesn't work out.
+    QString begin(const Instance &i);
+    void finish(const QString &id);
+    void discard(const QString &id);
+    void set(const Instance &i); // everything but its state
     Q_INVOKABLE void update(const QString &id, const QVariantMap &values);
     Q_INVOKABLE bool trash(const QString &id);
     Q_INVOKABLE void openFolder(const QString &id);

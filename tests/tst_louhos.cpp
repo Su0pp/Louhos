@@ -1,5 +1,6 @@
 #include "core.h"
 #include "standin.h"
+#include <QDirIterator>
 #include <QSignalSpy>
 #include <QTemporaryDir>
 #include <QUrlQuery>
@@ -463,6 +464,196 @@ private slots:
         QTRY_COMPARE(c->data(c->index(1), Qt::UserRole + 2).toString(), QString("The API"));
         QVERIFY(Content::installedProjects("modded").contains("API"));
         m_net.handlers.remove("/api.modrinth.com/v2/search");
+
+        // ---- A newer Map comes out, which needs something new. Map is switched off, and stays off.
+        c->setEnabled("Map-1.jar", false);
+        O newer = version("Map", "2", "release", { O{ { "project_id", "Extra" }, { "dependency_type", "required" } } });
+        newer.insert("game_versions", A{ "26.3" });
+        m_net.files["/api.modrinth.com/v2/version/Map2"] = StandIn::json(newer);
+        m_net.files["/api.modrinth.com/v2/project/Extra/version"] = arr({ version("Extra", "1", "release", {}) });
+        m_net.files["/api.modrinth.com/v2/projects"] = arr({ O{ { "id", "Map" }, { "title", "Big Map" }, { "project_type", "mod" } }, O{ { "id", "Extra" }, { "title", "Extra" }, { "project_type", "mod" } } });
+        const QString mapSha = StandIn::sha1(m_net.files.value("/cdn.modrinth.com/Map-1.jar")), apiSha = StandIn::sha1(jar);
+        QByteArray question;
+        m_net.handlers["/api.modrinth.com/v2/version_files/update"] = [&](const QByteArray &, const QByteArray &b) {
+            question = b;
+            return StandIn::Answer{ 200, StandIn::json({ { mapSha, newer }, { apiSha, api } }) }; // API is already the newest
+        };
+        m_core->instances()->update("modded", { { "loaderVersion", "0.20.1" } });
+        c->setKind("shader");
+        c->setKind("mod");
+        QTRY_COMPARE(c->updates(), 1);
+        QVERIFY2(question.contains("\"version_types\":[\"release\"]") && question.contains("\"game_versions\":[\"26.3\"]"), question);
+        QCOMPARE(c->data(c->index(0), Qt::UserRole + 6).toString(), QString("2"));
+
+        // One that fails leaves the old one alone
+        const QByteArray extra = m_net.files.take("/cdn.modrinth.com/Extra-1.jar");
+        msg.clear();
+        m->updateAll();
+        QTRY_COMPARE_WITH_TIMEOUT(msg.size(), 1, 10000);
+        QVERIFY(msg.first().at(1).toBool());
+        QVERIFY(QFileInfo::exists(mods + "Map-1.jar.disabled") && !QFileInfo::exists(mods + "Map-2.jar"));
+        m_net.files["/cdn.modrinth.com/Extra-1.jar"] = extra;
+        msg.clear();
+        m->updateAll();
+        QTRY_COMPARE(msg.size(), 1);
+        QCOMPARE(msg.first().first().toString(), QString("Big Map is up to date. New ones they need: 1."));
+        QCOMPARE(QDir(mods).entryList(QDir::Files, QDir::Name), QStringList({ "Extra-1.jar", "Map-2.jar.disabled", "renamed.jar" }));
+        QVERIFY(QDir(mods + "../..").entryList({ ".staging*" }, QDir::AllEntries | QDir::Hidden).isEmpty());
+        QVERIFY(QFileInfo::exists(m_dir.path() + "/.qttest/share/Trash/files/Map-1.jar.disabled"));
+        QTRY_COMPARE(c->updates(), 0);
+
+        // On another Minecraft version it says which ones aren't made for it
+        QTRY_COMPARE(c->count(), 3);
+        QCOMPARE(c->data(c->index(0), Qt::UserRole + 7).toBool(), true);
+        m_core->instances()->update("modded", { { "version", "26.4" } });
+        QCOMPARE(c->data(c->index(0), Qt::UserRole + 7).toBool(), false); // Big Map lists 26.3
+        m_core->instances()->update("modded", { { "version", "26.3" } });
+        m_net.handlers.remove("/api.modrinth.com/v2/version_files/update");
+    }
+
+    static QStringList tree(const QString &dir)
+    {
+        QStringList out;
+        QDirIterator it(dir, QDir::Files | QDir::Hidden, QDirIterator::Subdirectories);
+        while (it.hasNext()) out << QDir(dir).relativeFilePath(it.next());
+        out.sort();
+        return out;
+    }
+
+    void modpack()
+    {
+        O mod = m_net.add("cdn.modrinth.com/data/P/m.jar", "a mod");
+        auto file = [](const O &f, const QString &path, const QString &client) {
+            return O{ { "path", path }, { "hashes", O{ { "sha1", f.value("sha1") } } }, { "env", O{ { "client", client } } }, { "downloads", A{ f.value("url") } }, { "fileSize", f.value("size") } };
+        };
+        const O index{ { "formatVersion", 1 }, { "name", "My Pack" }, { "dependencies", O{ { "minecraft", "26.3" }, { "fabric-loader", "0.20.1" } } },
+                       { "files", A{ file(mod, "mods/m.jar", "required"), file(mod, "mods/server.jar", "unsupported") } } };
+        const QByteArray pack = zip({ { "modrinth.index.json", StandIn::json(index) }, { "overrides/config/a.txt", "first" }, { "client-overrides/config/a.txt", "second" },
+                                      { "overrides/../../../evil.txt", "no" }, { "server-overrides/s.txt", "no" } });
+        const O f = m_net.add("cdn.modrinth.com/pack.mrpack", pack);
+        m_net.files["/api.modrinth.com/v2/version/V1"] = StandIn::json({ { "id", "V1" }, { "files", A{ O{ { "url", f.value("url") }, { "primary", true }, { "size", f.value("size") }, { "hashes", O{ { "sha1", f.value("sha1") } } } } } } });
+        QSignalSpy msg(m_core, &Core::message), made(m_core->packs(), &Packs::created);
+        m_core->packs()->install("PROJ", "Pack Title", "V1");
+        QCOMPARE(made.size(), 1);
+        const QString id = made.first().first().toString();
+        m_core->play(id); // not while it's being made
+        QTRY_COMPARE(msg.size(), 1);
+        QCOMPARE(msg.first().first().toString(), QString("Pack Title is ready to play."));
+        const QString dir = Util::path("instances/" + id);
+        QCOMPARE(tree(dir), QStringList({ "instance.json", "minecraft/config/a.txt", "minecraft/mods/m.jar" }));
+        QFile a(dir + "/minecraft/config/a.txt");
+        QVERIFY(a.open(QIODevice::ReadOnly));
+        QCOMPARE(a.readAll(), QByteArray("second"));
+        const O saved = Util::readJson(dir + "/instance.json");
+        QCOMPARE(saved.value("loader").toString() + saved.value("loaderVersion").toString() + saved.value("version").toString(), QString("fabric0.20.126.3"));
+        QCOMPARE(saved.value("pack").toString(), QString("PROJ"));
+        msg.clear();
+        playToEnd(id);
+        QVERIFY(msg.isEmpty());
+        QVERIFY(lines(id).contains("arg:Knot"));
+
+        // From a file, named by the pack itself. Then ones that can't work: nothing stays behind.
+        const QString path = m_dir.path() + "/download.mrpack";
+        Util::writeFile(path, pack);
+        m_core->packs()->installFile(path);
+        QTRY_COMPARE(msg.size(), 1);
+        QCOMPARE(msg.first().first().toString(), QString("My Pack is ready to play."));
+        QVERIFY(QFileInfo::exists(path)); // theirs, left alone
+        const int before = m_core->instances()->count();
+        const QStringList folders = QDir(Util::path("instances")).entryList(QDir::Dirs);
+        O outside = index, elsewhere = index;
+        outside.insert("files", A{ file(mod, "../../x.jar", "required") });
+        elsewhere.insert("files", A{ O{ { "path", "mods/x.jar" }, { "hashes", mod }, { "downloads", A{ "https://example.com/x.jar" } } } });
+        for (const QByteArray &bad : { zip({ { "modrinth.index.json", StandIn::json(outside) } }), zip({ { "modrinth.index.json", StandIn::json(elsewhere) } }), QByteArray("not a zip") }) {
+            Util::writeFile(path, bad);
+            msg.clear();
+            m_core->packs()->installFile(path);
+            QTRY_COMPARE(msg.size(), 1);
+            QVERIFY(msg.first().at(1).toBool());
+            QCOMPARE(m_core->instances()->count(), before);
+        }
+        QCOMPARE(QDir(Util::path("instances")).entryList(QDir::Dirs), folders);
+
+        // Cancelled
+        Util::writeFile(path, pack);
+        made.clear();
+        m_core->packs()->installFile(path);
+        m_core->stop(made.first().first().toString());
+        QTest::qWait(300);
+        QCOMPARE(QDir(Util::path("instances")).entryList(QDir::Dirs), folders);
+
+        // Closed halfway last time: cleared away at the next start
+        Util::writeFile(Util::path("instances/half/.unfinished"), "");
+        Util::writeFile(Util::path("instances/half/minecraft/mods/x.jar"), "x");
+        InstanceStore again;
+        QVERIFY(!again.find("half") && !QFileInfo::exists(Util::path("instances/half")));
+        QCOMPARE(again.count(), before);
+    }
+
+    void otherLaunchers()
+    {
+        Instance i;
+        const QList<std::array<QString, 4>> ids{ { "fabric-loader-0.15.0-1.20.1", "fabric", "0.15.0", "1.20.1" }, { "quilt-loader-0.20.0-beta.9-1.20.1", "quilt", "0.20.0-beta.9", "1.20.1" },
+            { "neoforge-26.3.0.101", "neoforge", "26.3.0.101", "26.3" }, { "1.20.1-forge-47.2.0", "forge", "47.2.0", "1.20.1" },
+            { "1.7.10-Forge10.13.4.1614-1.7.10", "forge", "10.13.4.1614-1.7.10", "1.7.10" }, { "26.1-snapshot-1", "", "", "26.1-snapshot-1" } };
+        for (const auto &x : ids) {
+            i = {};
+            Packs::readVersionId(x[0], i);
+            QCOMPARE(i.loader + '|' + i.loaderVersion + '|' + i.version, x[1] + '|' + x[2] + '|' + x[3]);
+        }
+
+        // Prism, with a world that's really a link to somewhere else
+        const QString home = m_dir.path(), prism = home + "/.qttest/share/PrismLauncher", one = home + "/elsewhere/One";
+        Util::writeFile(prism + "/prismlauncher.cfg", "[General]\nInstanceDir=" + (home + "/elsewhere").toUtf8() + "\n");
+        Util::writeFile(one + "/instance.cfg", "[General]\nname=My \\\\ Modded\nOverrideMemory=true\nMaxMemAlloc=6144\nJvmArgs=-Dignored\nOverrideJavaArgs=false\ntotalTimePlayed=7200\nlastLaunchTime=1700000000000\n");
+        Util::writeFile(one + "/mmc-pack.json", StandIn::json({ { "components", A{ O{ { "uid", "org.lwjgl3" }, { "version", "3" } }, O{ { "uid", "net.minecraft" }, { "version", "26.3" } }, O{ { "uid", "net.fabricmc.fabric-loader" }, { "version", "0.20.1" } } } } }));
+        Util::writeFile(one + "/minecraft/mods/a.jar", "jar");
+        Util::writeFile(one + "/minecraft/logs/latest.log", "log");
+        Util::writeFile(home + "/worlds/Big/level.dat", "world");
+        QDir().mkpath(one + "/minecraft/saves");
+        QFile::link(home + "/worlds/Big", one + "/minecraft/saves/Big");
+        QFile::link(one + "/minecraft", one + "/minecraft/saves/loop");
+        // The official launcher
+        const QString mc = home + "/.minecraft";
+        Util::writeFile(mc + "/launcher_profiles.json", StandIn::json({ { "profiles", O{
+            { "a", O{ { "name", "" }, { "type", "latest-release" }, { "lastVersionId", "latest-release" }, { "lastUsed", "2026-01-01T00:00:00.000Z" }, { "javaArgs", "-Xmx4G -Dy=1" } } },
+            { "b", O{ { "name", "" }, { "type", "latest-snapshot" }, { "lastVersionId", "latest-snapshot" }, { "lastUsed", "1970-01-01T00:00:00.000Z" } } } } } }));
+        Util::writeFile(mc + "/saves/W/level.dat", "w");
+        Util::writeFile(mc + "/versions/x/x.jar", "big");
+        Util::writeFile(mc + "/launcher_accounts.json", "secret");
+        const QStringList before = tree(one) + tree(mc);
+
+        Packs *p = m_core->packs();
+        p->scan();
+        const QVariantList found = p->found();
+        QCOMPARE(found.size(), 2);
+        QCOMPARE(found.at(0).toMap().value("name").toString(), QString("My \\ Modded"));
+        QCOMPARE(found.at(0).toMap().value("line").toString(), QString("Minecraft 26.3, Fabric 0.20.1"));
+        QCOMPARE(found.at(1).toMap().value("name").toString(), QString("Latest release"));
+        QCOMPARE(found.at(1).toMap().value("line").toString(), QString("Minecraft 26.3"));
+
+        QSignalSpy msg(m_core, &Core::message), made(p, &Packs::created);
+        p->import(0);
+        QTRY_COMPARE(msg.size(), 1);
+        QVERIFY2(!msg.first().at(1).toBool(), qPrintable(msg.first().first().toString()));
+        const QString id = made.first().first().toString(), dir = Util::path("instances/" + id);
+        QCOMPARE(tree(dir), QStringList({ "instance.json", "minecraft/mods/a.jar", "minecraft/saves/Big/level.dat" }));
+        QVERIFY(!QFileInfo(dir + "/minecraft/saves/Big").isSymLink()); // its own copy of the world
+        const QVariantMap got = m_core->instances()->get(id);
+        QCOMPARE(got.value("memoryMb").toInt(), 6144);
+        QCOMPARE(got.value("playSeconds").toInt(), 7200);
+        QCOMPARE(got.value("javaArgs").toString(), QString());
+        QVERIFY(p->found().at(0).toMap().value("imported").toBool());
+
+        msg.clear();
+        made.clear();
+        p->import(1);
+        QTRY_COMPARE(msg.size(), 1);
+        const QString id2 = made.first().first().toString();
+        QCOMPARE(tree(Util::path("instances/" + id2)), QStringList({ "instance.json", "minecraft/saves/W/level.dat" }));
+        QCOMPARE(m_core->instances()->get(id2).value("memoryMb").toInt(), 4096);
+        QCOMPARE(m_core->instances()->get(id2).value("javaArgs").toString(), QString("-Dy=1"));
+        QCOMPARE(tree(one) + tree(mc), before); // originals as they were
     }
 
     void readingJars()
@@ -637,7 +828,7 @@ private slots:
         playToEnd("survival-world");
         QVERIFY2(msg.isEmpty(), msg.isEmpty() ? "" : qPrintable(msg.first().first().toString()));
         QVERIFY(lines("survival-world").contains("arg:--demo"));
-        for (const char *id : { "modded", "neo", "old-forge" }) { // mod loaders too
+        for (const char *id : { "pack-title", "modded", "neo", "old-forge" }) { // mod loaders too
             playToEnd(id);
             QVERIFY2(msg.isEmpty(), msg.isEmpty() ? "" : qPrintable(msg.first().first().toString()));
         }
