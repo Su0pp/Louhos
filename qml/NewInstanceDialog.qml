@@ -19,6 +19,7 @@ Dialog_ {
         colour = Icons.colours[Math.floor(Math.random() * Icons.colours.length)]
         name.text = ""
         loader.set("", "")
+        fast.on = false
         open()
         name.forceActiveFocus()
         if (Core.versions.error) Core.versions.refresh()
@@ -26,7 +27,11 @@ Dialog_ {
     function finish() {
         if (!version || !loader.ready) return
         const id = Core.instances.create(name.text.trim() || name.placeholderText, version, type, art, colour, loader.kind, loader.version)
-        if (id) { close(); created(id) }
+        if (!id) return
+        if (Core.shareNew) Core.share(id, Core.shareNew)
+        if (fast.visible && fast.on) Core.modrinth.addPerformance(id)
+        close()
+        created(id)
     }
     Connections { target: Core.versions; function onLoaded() { if (root.opened && !root.version) root.version = Core.versions.latestRelease } }
 
@@ -53,6 +58,13 @@ Dialog_ {
         LookPicker { width: 560; colours: false; art: root.art; colour: root.colour; onPicked: (a, c) => root.art = a }
         VersionPicker { width: 560; version: root.version; onPicked: (v, t) => { root.version = v; root.type = t } }
         LoaderPicker { id: loader; width: 560; game: root.version }
+        Item {
+            visible: loader.kind !== ""
+            width: 560; height: 44
+            Label { y: 3; text: qsTr("Add performance mods"); font.pixelSize: 14; font.weight: Font.Medium }
+            Label { y: 24; width: 480; elide: Text.ElideRight; font.pixelSize: Theme.textSm; color: Theme.textVariant; text: (loader.kind === "forge" ? qsTr("Embeddium, FerriteCore, Entity Culling and others") : qsTr("Sodium, Lithium, FerriteCore and others")) + qsTr(", as far as they're out for this version") }
+            Switch_ { id: fast; anchors { right: parent.right; verticalCenter: parent.verticalCenter } on: false; onToggled: on = !on; Accessible.name: qsTr("Add performance mods") }
+        }
         Row {
             anchors.right: parent.right
             spacing: 8

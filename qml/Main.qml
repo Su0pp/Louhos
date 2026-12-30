@@ -18,6 +18,11 @@ ApplicationWindow {
 
     function openInstance(id, tab) { page = "library"; openId = id; if (tab) instancePage.tab = tab }
 
+    function trash(id) { confirm.instanceId = id; confirm.name = Core.instances.get(id).name; confirm.open() }
+    function group(id) {
+        const now = Core.instances.get(id).group
+        nameDialog.ask(qsTr("Group"), qsTr("Instances with the same group are together in the library. Leave it empty for none."), now, qsTr("Save"), library.groups.filter(g => g !== now), true, g => Core.instances.update(id, { group: g }))
+    }
     function home() { page = "library"; openId = "" }
 
     Binding { target: Theme; property: "pal"; value: ColorScheme.colors }
@@ -61,7 +66,7 @@ ApplicationWindow {
         property string icon
         property string text
         property string to
-        readonly property bool on: win.page === to || (to === "library" && (win.page === "modpacks" || win.page === "import"))
+        readonly property bool on: win.page === to || (to === "library" && (win.page === "modpacks" || win.page === "import")) || (to === "settings" && win.page === "storage")
         width: rail.width
         height: 64
         activeFocusOnTab: true
@@ -127,6 +132,7 @@ ApplicationWindow {
 
         component PageFade: Behavior { NumberAnimation { duration: Theme.durEffects } }
         LibraryPage {
+            id: library
             anchors.fill: parent
             opacity: win.page === "library" && !win.openId ? 1 : 0
             visible: opacity > 0
@@ -134,6 +140,9 @@ ApplicationWindow {
             onOpened: id => win.openInstance(id)
             onNewWanted: newDialog.start()
             onSignInWanted: win.page = "accounts"
+            onCopyWanted: id => copyDialog.start(id)
+            onGroupWanted: id => win.group(id)
+            onDeleteWanted: id => win.trash(id)
         }
         InstancePage {
             id: instancePage
@@ -144,7 +153,10 @@ ApplicationWindow {
             PageFade on opacity {}
             onBack: win.openId = ""
             onPackWanted: game => packDialog.change(game)
-            onDeleteWanted: id => { confirm.instanceId = id; confirm.name = Core.instances.get(id).name; confirm.open() }
+            onDeleteWanted: id => win.trash(id)
+            onCopyWanted: id => copyDialog.start(id)
+            onGroupWanted: id => win.group(id)
+            onAskName: (t, w, n, a, f) => nameDialog.ask(t, w, n, a, [], false, f)
         }
         BrowsePage {
             id: packPage
@@ -173,6 +185,15 @@ ApplicationWindow {
             opacity: win.page === "settings" ? 1 : 0
             visible: opacity > 0
             PageFade on opacity {}
+            onStorageWanted: { win.page = "storage"; Core.storage.scan() }
+        }
+        StoragePage {
+            anchors.fill: parent
+            opacity: win.page === "storage" ? 1 : 0
+            visible: opacity > 0
+            PageFade on opacity {}
+            onBack: win.page = "settings"
+            onOpened: id => win.openInstance(id)
         }
         Snackbar {
             id: snack
@@ -193,6 +214,9 @@ ApplicationWindow {
         onEntered: d => { d.accepted = d.hasUrls && d.urls.some(u => u.toString().toLowerCase().endsWith(".mrpack")) }
         onDropped: d => { win.home(); Core.packs.installUrls(d.urls); d.accept(Qt.CopyAction) }
     }
+    Shortcut { sequence: "Escape"; enabled: win.page === "storage"; onActivated: win.page = "settings" }
+    AskName { id: nameDialog }
+    CopyDialog { id: copyDialog }
     PackDialog { id: packDialog; onInstalling: win.home() }
     NewInstanceDialog { id: newDialog; onCreated: id => win.openInstance(id, "mod") }
 

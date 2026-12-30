@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.21)
-project(louhos VERSION 0.6.2 LANGUAGES CXX)
+project(louhos VERSION 0.7.0 LANGUAGES CXX)
 
 set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -15,7 +15,7 @@ if(LOUHOS_WITH_KEYRING)
 endif()
 
 set(QML_NAMES Main Theme Icons Format Label Tile Field Segmented Dialog_ LookPicker PlayButton ProgressLine
-    Snackbar IconButton M3Button ScrollBarM3 TipM3 WheelScroller SettingRow SettingField Switch_ ProjectIcon LoaderPicker ContentTab BrowsePage PackDialog ImportPage FabMenu MemoryField WorldsTab ShotsTab ShotViewer CrashCard AddButton RoundedImage AccountMenu Head WindowChooser HistoryDialog VersionPicker NewInstanceDialog
+    Snackbar IconButton M3Button ScrollBarM3 TipM3 WheelScroller SettingRow SettingField Switch_ ProjectIcon LoaderPicker ContentTab BrowsePage PackDialog ImportPage FabMenu MemoryField WorldsTab ShotsTab ShotViewer CrashCard AddButton RoundedImage AccountMenu Head PopMenu AskName CopyDialog ShareChooser SetsButton StoragePage InstanceCard WindowChooser HistoryDialog VersionPicker NewInstanceDialog
     LibraryPage InstancePage AccountsPage SettingsPage)
 foreach(n IN LISTS QML_NAMES)
     list(APPEND QML_PATHS qml/${n}.qml)
@@ -49,6 +49,7 @@ qt_add_qml_module(louhos
         src/worlds.h src/worlds.cpp
         src/colorscheme.h src/colorscheme.cpp src/shellstate.h src/scaledload.h
         src/history.h src/history.cpp src/modcheck.h src/modcheck.cpp
+        src/shared.h src/shared.cpp src/modsets.h src/modsets.cpp src/storage.h src/storage.cpp
         src/core.h src/core.cpp
     QML_FILES ${QML_PATHS}
 )

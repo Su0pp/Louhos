@@ -129,9 +129,17 @@ Item {
                     : root.needsLoader ? qsTr("Mods need a mod loader, and this instance has none.")
                     : qsTr("No %1 yet. Add some from Modrinth, or drop files here.").arg(root.what)
             }
+            M3Button { visible: root.mods && !root.needsLoader && !root.content.busy && !drop.containsDrag; anchors.horizontalCenter: parent.horizontalCenter; style: "tonal"; icon: Icons.speed; text: qsTr("Add performance mods"); onClicked: Core.modrinth.addPerformance(root.instanceId) }
             M3Button { visible: root.needsLoader && !root.content.busy; enabled: root.game.state_ === "idle"; anchors.horizontalCenter: parent.horizontalCenter; style: "tonal"; text: qsTr("Pick a mod loader"); onClicked: root.loaderWanted() }
         }
     }
 
+    signal askName(string title, string words, string now, string action, var then)
+    SetsButton {
+        visible: root.mods && (list.count > 0 || some)
+        anchors { left: parent.left; bottom: parent.bottom; bottomMargin: 22 }
+        idle: root.game.state_ === "idle"
+        onAskName: (t, w, n, a, f) => root.askName(t, w, n, a, f)
+    }
     AddButton { visible: !root.needsLoader; text: qsTr("Add %1").arg(root.what); onClicked: root.browse(root.content.kind) }
 }

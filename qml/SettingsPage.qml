@@ -3,6 +3,7 @@ import QtQuick.Controls
 import Louhos
 
 Item {
+    signal storageWanted
     Label { id: heading; x: 28; y: 26; text: qsTr("Settings"); font.pixelSize: 28; font.weight: Font.Medium }
     Flickable {
         id: flick
@@ -47,6 +48,16 @@ Item {
                     value: Core.colourMode
                     onPicked: v => Core.colourMode = v
                 }
+            }
+            SettingRow {
+                title: qsTr("New instances share")
+                detail: qsTr("Game settings they have in common. You can change it for each one.")
+                ShareChooser { share: Core.shareNew; onSaved: s => Core.shareNew = s }
+            }
+            SettingRow {
+                title: qsTr("Disk space")
+                detail: qsTr("What takes up space, and what can go")
+                M3Button { style: "tonal"; icon: Icons.disk; text: qsTr("Have a look"); onClicked: storageWanted() }
             }
             SettingRow {
                 title: qsTr("Games and files")

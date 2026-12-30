@@ -205,6 +205,34 @@ void Modrinth::updateAll()
     if (!all.isEmpty()) updateTo(all);
 }
 
+void Modrinth::addPerformance(const QString &instance)
+{
+    const Instance *i = m_store->find(instance);
+    const QString project = QStringLiteral("performance"), key = instance + u'/' + project;
+    if (!i || i->loader.isEmpty() || m_jobs.contains(key)) return;
+    auto j = std::make_shared<Job>();
+    j->instance = instance;
+    j->kind = QStringLiteral("mod");
+    j->project = project;
+    j->game = i->version;
+    j->loaders = loadersFor(j->kind, i->loader);
+    j->have = Content::installedProjects(instance);
+    // Sodium was never made for Forge; Embeddium is the same idea for it.
+    const std::pair<const char *, const char *> all[] = { i->loader == QLatin1String("forge") ? std::pair("sk9rgfiA", "Embeddium") : std::pair("AANobbMI", "Sodium"), { "gvQqBUqZ", "Lithium" },
+        { "uXXizFIs", "FerriteCore" }, { "NNAgCjsB", "Entity Culling" }, { "5ZwdcRci", "ImmediatelyFast" }, { "nmDcB62a", "ModernFix" } };
+    for (const auto &[id, name] : all) {
+        const QString p = QLatin1String(id);
+        if (j->have.contains(p) || (i->loader == QLatin1String("forge") && p == QLatin1String("gvQqBUqZ"))) continue;
+        j->set.insert(p, QLatin1String(name));
+        j->queue << Want{ p, {} };
+    }
+    if (j->queue.isEmpty()) { emit message(tr("They're all there already."), false); return; }
+    m_jobs.insert(key, j);
+    touch();
+    emit message(tr("Getting the performance mods"), false);
+    step(j);
+}
+
 Modrinth::JobPtr Modrinth::updateJob(const QString &instance, const QString &kind, const QHash<QString, QString> &versions)
 {
     const Instance *i = m_store->find(instance);
@@ -244,7 +272,11 @@ void Modrinth::follow(const QString &instance, const QHash<QString, QString> &ve
 
 void Modrinth::step(const JobPtr &j)
 {
-    if (j->queue.isEmpty()) { fetch(j); return; }
+    if (j->queue.isEmpty()) {
+        if (j->versions.isEmpty() && !j->set.isEmpty()) end(j, tr("None of the performance mods has a version for Minecraft %1.").arg(j->game));
+        else fetch(j);
+        return;
+    }
     const Want w = j->queue.takeFirst();
     if (!w.project.isEmpty() && j->have.contains(w.project)) { step(j); return; }
     if (!w.version.isEmpty()) {
@@ -259,6 +291,7 @@ void Modrinth::step(const JobPtr &j)
         if (!e.isEmpty()) { end(j, e); return; }
         const QJsonObject v = newest(d.array());
         if (!v.isEmpty()) { take(j, v); return; }
+        if (j->set.contains(w.project)) { j->left << j->set.value(w.project); step(j); return; }
         if (w.project == j->project) { end(j, tr("There's no version of it for Minecraft %1.").arg(j->game)); return; }
         // Say what's missing by name.
         get(QStringLiteral("project/") + w.project, {}, [this, j, w](const QJsonDocument &d, int, const QString &) {
@@ -372,7 +405,7 @@ void Modrinth::place(const JobPtr &j, QJsonObject entries, const QString &title)
     for (const QJsonValue &e : std::as_const(entries))
         if (j->replacing.contains(e.toObject().value(QLatin1String("project")).toString())) one = e.toObject().value(QLatin1String("title")).toString();
     if (!j->following) // that one was kept before the version changed
-        History::take(j->instance, j->replacing.isEmpty() ? tr("Before adding %1").arg(title)
+        History::take(j->instance, !j->set.isEmpty() ? tr("Before adding performance mods") : j->replacing.isEmpty() ? tr("Before adding %1").arg(title)
                                  : j->replacing.size() == 1 ? tr("Before updating %1").arg(one) : tr("Before updating %1 at once").arg(j->replacing.size()));
     const QString wrong = entries.isEmpty() ? QString() : moveIn(game, j->staging, entries, asked);
     Content::addToIndex(j->instance, entries);
@@ -385,6 +418,15 @@ void Modrinth::place(const JobPtr &j, QJsonObject entries, const QString &title)
         QString text = j->replacing.isEmpty() ? tr("The version is changed.") : j->replacing.size() == 1 ? tr("The version is changed, and one mod with it.") : tr("The version is changed, and %1 mods with it.").arg(j->replacing.size());
         if (j->off.size() == 1) text += tr(" One without a version for it is switched off.");
         else if (j->off.size() > 1) text += tr(" %1 without a version for it are switched off.").arg(j->off.size());
+        end(j, {}, text);
+        return;
+    }
+    if (!j->set.isEmpty()) {
+        int n = 0;
+        for (const QJsonValue &e : std::as_const(entries)) n += j->set.contains(e.toObject().value(QLatin1String("project")).toString());
+        QString text = n == 1 ? tr("One performance mod is installed.") : tr("%1 performance mods are installed.").arg(n);
+        j->left.sort();
+        if (!j->left.isEmpty()) text += tr(" No version yet for %1: %2.").arg(j->game, j->left.join(QStringLiteral(", ")));
         end(j, {}, text);
         return;
     }

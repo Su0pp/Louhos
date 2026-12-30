@@ -57,13 +57,15 @@ public:
     Q_INVOKABLE void scan();
     Q_INVOKABLE void pickFolder();
     Q_INVOKABLE void import(int row);
+    // A second instance like this one. Its worlds and screenshots only if wanted.
+    Q_INVOKABLE void copy(const QString &instance, const QString &name, bool worlds, bool shots);
     bool cancel(const QString &instance); // false: nothing of ours
 
     // What another launcher has. Any folder of theirs will do.
     static QVector<Found> readFolder(const QString &folder, const VersionList *versions);
     static void readVersionId(const QString &id, Instance &i); // "fabric-loader-0.15.0-1.20.1"
     static QString copyTree(const QString &from, const QString &to, bool official, const std::shared_ptr<std::atomic<bool>> &stop,
-                            const std::function<void(double)> &progress);
+                            const std::function<void(double)> &progress, const QStringList &without = {}); // names at the top
 
 signals:
     void versionsChanged();

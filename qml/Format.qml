@@ -26,4 +26,5 @@ QtObject {
     function windowNote(mode) {
         return mode === "windowed" ? qsTr("A tiling window manager may still pick its own size.") : mode === "fullscreen" ? qsTr("At your screen's own resolution") : ""
     }
+    function size(n) { return n >= 1e9 ? qsTr("%1 GB").arg((n / 1e9).toFixed(n < 1e10 ? 1 : 0)) : n >= 1e6 ? qsTr("%1 MB").arg(Math.round(n / 1e6)) : n > 0 ? qsTr("under 1 MB") : qsTr("Nothing") }
 }

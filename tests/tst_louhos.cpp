@@ -1,5 +1,6 @@
 #include "core.h"
 #include "crash.h"
+#include "shared.h"
 #include "standin.h"
 #include <QBuffer>
 #include <QDirIterator>
@@ -1266,6 +1267,199 @@ private slots:
     }
 
     // Last: from here on there's no network at all.
+    void sharedSettings()
+    {
+        for (const char *v : { "1.12.2", "1.8", "b1.7.3", "a1.0.4", "17w06a" }) QVERIFY2(Shared::oldKeys(QString::fromLatin1(v)), v);
+        for (const char *v : { "1.13", "1.20.1", "26.3", "18w01a", "25w14craftmine", "1.21-pre1" }) QVERIFY2(!Shared::oldKeys(QString::fromLatin1(v)), v);
+        QCOMPARE(Shared::partOf("key_key.attack"), QString("controls"));
+        QCOMPARE(Shared::partOf("soundCategory_master"), QString("video"));
+        QVERIFY(Shared::partOf("resourcePacks").isEmpty() && Shared::partOf("version").isEmpty());
+
+        InstanceStore *s = m_core->instances();
+        const QString a = s->create("Share A", "26.3", "release", 0, "blue"), b = s->create("Share B", "26.3", "release", 0, "blue"), c = s->create("Share C", "26.3", "release", 0, "blue"),
+                      o = s->create("Share Old", "1.5.2", "release", 0, "blue");
+        auto put = [&](const QString &id, const char *f, const QByteArray &d) { QVERIFY(Util::writeFile(s->find(id)->gameDir() + u'/' + QLatin1String(f), d)); };
+        auto text = [&](const QString &id, const char *f) { QFile x(s->find(id)->gameDir() + u'/' + QLatin1String(f)); return x.open(QIODevice::ReadOnly) ? x.readAll() : QByteArray(); };
+        put(a, "options.txt", "version:4000\nkey_key.attack:key.mouse.left\nfov:0.5\nresourcePacks:[\"a\"]\n");
+        put(a, "servers.dat", "servers of a");
+        put(b, "options.txt", "version:3000\r\nkey_key.attack:key.keyboard.x\r\nfov:0.0\r\nonlyHere:1\r\nresourcePacks:[\"b\"]\r\n");
+        // The first one to share says how it is
+        m_core->share(a, "controls,servers,nonsense");
+        QCOMPARE(s->find(a)->share, QString("controls,servers"));
+        m_core->share(b, "controls,servers");
+        m_core->share(c, "controls,video");
+        m_core->share(o, "controls,servers");
+        playToEnd(b);
+        QCOMPARE(text(b, "options.txt"), QByteArray("version:3000\nkey_key.attack:key.mouse.left\nfov:0.0\nonlyHere:1\nresourcePacks:[\"b\"]\n"));
+        QCOMPARE(text(b, "servers.dat"), QByteArray("servers of a"));
+        QVERIFY(text(b, "options.txt.before-sharing").contains("key.keyboard.x"));
+        // One without options gets the number that goes with them
+        playToEnd(c);
+        QCOMPARE(text(c, "options.txt"), QByteArray("version:4000\nkey_key.attack:key.mouse.left\n"));
+        QVERIFY(text(c, "servers.dat").isEmpty());
+        // Keys of old versions are numbers: never mixed
+        playToEnd(o);
+        QVERIFY(text(o, "options.txt").isEmpty());
+        QCOMPARE(text(o, "servers.dat"), QByteArray("servers of a"));
+        // Changed while playing
+        put(b, "slow", "");
+        m_core->play(b);
+        waitFor(b, "running");
+        QTest::qWait(300);
+        put(b, "options.txt", "version:3000\nkey_key.attack:key.keyboard.k\nkey_key.mod.zoom:key.keyboard.z\nfov:0.9\n");
+        put(b, "servers.dat", "more servers");
+        QFile::remove(s->find(b)->gameDir() + "/slow");
+        m_core->stop(b);
+        waitFor(b, "idle");
+        playToEnd(a);
+        QCOMPARE(text(a, "options.txt"), QByteArray("version:4000\nkey_key.attack:key.keyboard.k\nfov:0.5\nresourcePacks:[\"a\"]\nkey_key.mod.zoom:key.keyboard.z\n"));
+        QCOMPARE(text(a, "servers.dat"), QByteArray("more servers"));
+        // No longer shared: left alone
+        m_core->share(a, "");
+        put(a, "options.txt", "fov:0.1\n");
+        playToEnd(a);
+        QCOMPARE(text(a, "options.txt"), QByteArray("fov:0.1\n"));
+        playToEnd(b);
+        QVERIFY(text(b, "options.txt").contains("key.keyboard.k"));
+    }
+
+    void modSets()
+    {
+        const QString id = m_core->instances()->create("Sets", "26.3", "release", 0, "red", "fabric", "0.20.1"), mods = m_core->instances()->find(id)->gameDir() + "/mods/";
+        for (const char *m : { "a", "b", "c" }) Util::writeFile(mods + m + QStringLiteral("-1.jar"), jar(QString::fromLatin1(m)));
+        ModSets *s = m_core->modSets();
+        s->setInstance(id);
+        QVERIFY(s->names().isEmpty());
+        s->create("Light", "Standard");
+        QCOMPARE(s->names(), QStringList({ "Light", "Standard" }));
+        QCOMPARE(s->current(), QString("Light"));
+        QVERIFY(QFile::rename(mods + "b-1.jar", mods + "b-1.jar.disabled")); // switched in the list
+        s->use("Standard");
+        QCOMPARE(tree(mods), QStringList({ "a-1.jar", "b-1.jar", "c-1.jar" }));
+        // An update has another file name, and one that's new here stays as it is
+        QVERIFY(QFile::rename(mods + "b-1.jar", mods + "b-2.jar"));
+        Util::writeFile(mods + "d-1.jar", jar("d"));
+        s->setInstance({});
+        s->setInstance(id); // from the file
+        s->use("Light");
+        QCOMPARE(tree(mods), QStringList({ "a-1.jar", "b-2.jar.disabled", "c-1.jar", "d-1.jar" }));
+        s->rename("Light", "Quick");
+        QCOMPARE(s->current(), QString("Quick"));
+        s->remove("Quick"); // in use
+        QCOMPARE(s->names().size(), 2);
+        QSignalSpy msg(m_core, &Core::message);
+        s->create(" quick ", "x");
+        QCOMPARE(msg.size(), 1);
+        s->remove("Standard");
+        s->remove("Quick");
+        QVERIFY(s->names().isEmpty() && s->current().isEmpty());
+        s->create("Light", "Standard");
+    }
+
+    void copying()
+    {
+        const QString id = "sets", game = m_core->instances()->find(id)->gameDir();
+        Util::writeFile(game + "/saves/W/level.dat", "w");
+        Util::writeFile(game + "/screenshots/s.png", "s");
+        Util::writeFile(game + "/config/x.txt", "x");
+        Util::writeFile(game + "/crash-reports/c.txt", "c");
+        m_core->instances()->update(id, { { "group", "Tests" }, { "memoryMb", 3000 } });
+        QImage img(16, 16, QImage::Format_RGB32);
+        img.fill(Qt::red);
+        QByteArray png;
+        QBuffer buf(&png);
+        img.save(&buf, "PNG");
+        QVERIFY(m_core->instances()->setPicture(id, png));
+        QSignalSpy msg(m_core, &Core::message), made(m_core->packs(), &Packs::created);
+        m_core->packs()->copy(id, "", false, true);
+        QCOMPARE(m_core->instances()->find(id)->state, QString("preparing")); // not to be played now
+        QTRY_COMPARE(msg.size(), 1);
+        QCOMPARE(msg.first().first().toString(), QString("Sets (copy) is ready."));
+        const QString to = made.first().first().toString();
+        const Instance *c = m_core->instances()->find(to);
+        QVERIFY(c && c->state == "idle" && m_core->instances()->find(id)->state == "idle");
+        QCOMPARE(c->loader + c->group + QString::number(c->memoryMb) + QString::number(c->playSeconds), QString("fabricTests30000"));
+        QVERIFY(!c->lastPlayed.isValid() && QFileInfo::exists(c->picturePath()) && c->picturePath().contains(to));
+        QStringList files = tree(c->gameDir());
+        QCOMPARE(files, QStringList({ "config/x.txt", "mods/a-1.jar", "mods/b-2.jar.disabled", "mods/c-1.jar", "mods/d-1.jar", "screenshots/s.png" }));
+        QVERIFY(QFileInfo::exists(Util::path("instances/" + to + "/sets.json")));
+        // Its own files, not the same ones
+        Util::writeFile(c->gameDir() + "/config/x.txt", "changed");
+        QFile x(game + "/config/x.txt");
+        QVERIFY(x.open(QIODevice::ReadOnly));
+        QCOMPARE(x.readAll(), QByteArray("x"));
+        // Cancelled: nothing is left, and the first one is free again
+        made.clear();
+        m_core->packs()->copy(id, "Never", true, true);
+        m_core->stop(made.first().first().toString());
+        QTRY_COMPARE(m_core->instances()->find(id)->state, QString("idle"));
+        QVERIFY(!m_core->instances()->find("never") && !QFileInfo::exists(Util::path("instances/never")));
+    }
+
+    void performanceMods()
+    {
+        const QString id = m_core->instances()->create("Quick", "26.3", "release", 0, "red", "fabric", "0.20.1"), mods = m_core->instances()->find(id)->gameDir() + "/mods/";
+        const std::pair<const char *, const char *> have[] = { { "AANobbMI", "sodium" }, { "gvQqBUqZ", "lithium" } };
+        A projects;
+        for (const auto &[p, name] : have) {
+            const O f = m_net.add(QStringLiteral("cdn.modrinth.com/%1.jar").arg(QLatin1String(name)), jar(QString::fromLatin1(name)));
+            m_net.files[QStringLiteral("/api.modrinth.com/v2/project/%1/version").arg(QLatin1String(p))] = QJsonDocument(A{ O{ { "id", QString::fromLatin1(p) + "1" }, { "project_id", p }, { "version_type", "release" },
+                { "files", A{ O{ { "url", f.value("url") }, { "filename", QString::fromLatin1(name) + ".jar" }, { "primary", true }, { "size", f.value("size") }, { "hashes", O{ { "sha1", f.value("sha1") } } } } } } } }).toJson();
+            projects << O{ { "id", p }, { "title", name }, { "project_type", "mod" } };
+        }
+        for (const char *p : { "uXXizFIs", "NNAgCjsB", "5ZwdcRci", "nmDcB62a" }) m_net.files[QStringLiteral("/api.modrinth.com/v2/project/%1/version").arg(QLatin1String(p))] = "[]";
+        m_net.files["/api.modrinth.com/v2/projects"] = QJsonDocument(projects).toJson();
+        QSignalSpy msg(m_core, &Core::message);
+        m_core->modrinth()->addPerformance(id);
+        QTRY_COMPARE(msg.size(), 2); // it's getting them, and it's done
+        QCOMPARE(msg.last().first().toString(), QString("2 performance mods are installed. No version yet for 26.3: Entity Culling, FerriteCore, ImmediatelyFast, ModernFix."));
+        QCOMPARE(tree(mods), QStringList({ "lithium.jar", "sodium.jar" }));
+        // Again: only what's missing is asked for, and there's nothing
+        msg.clear();
+        m_core->modrinth()->addPerformance(id);
+        QTRY_COMPARE(msg.size(), 2);
+        QVERIFY(msg.last().at(1).toBool());
+    }
+
+    // What's left has to be enough for withoutNetwork, right after this
+    void cleaningUp()
+    {
+        auto put = [](const QString &f) { Util::writeFile(Util::path(f), QByteArray(20000, 'x')); return Util::path(f); };
+        const QStringList spare{ put("versions/1.0/1.0.jar"), put("loaders/fabric/1.0-0.1/version.json"), put("java/jre-gone/bin/java"), put("java/jre-gone.json"), put("libraries/gone/1/gone-1.jar"),
+                                 put("assets/objects/ab/abcdef0123456789abcdef0123456789abcdef01"), put("assets/indexes/gone.json"), put("assets/virtual/gone/x.ogg") };
+        const QString own = put("instances/survival-world/minecraft/logs/latest.log"), log = put("instances/survival-world/minecraft/logs/2026-01-01-1.log.gz"),
+                      world = put("instances/survival-world/minecraft/saves/Mine/level.dat");
+        QVERIFY(QDir(Util::path("instances/twice/.history")).entryList(QDir::Dirs | QDir::NoDotAndDotDot).size() > 0);
+        const QStringList before = tree(Util::path("instances"));
+        Storage *s = m_core->storage();
+        s->scan();
+        QTRY_VERIFY(!s->busy());
+        QVERIFY(s->total() > 0 && s->free() > 0 && s->instances().size() == m_core->instances()->count());
+        QVERIFY2(s->spare().value("downloads").toDouble() >= 160000 && s->spare().value("logs").toDouble() >= 20000, qPrintable(QString::number(s->spare().value("downloads").toDouble())));
+        QCOMPARE(s->instances().first().toMap().value("name").toString().isEmpty(), false);
+
+        QSignalSpy msg(m_core, &Core::message);
+        s->clean({ "downloads" });
+        QVERIFY(s->cleaning());
+        m_core->play("survival-world"); // not now
+        QCOMPARE(msg.size(), 1);
+        QTRY_VERIFY(!s->busy());
+        for (const QString &f : spare) QVERIFY2(!QFileInfo::exists(f), qPrintable(f));
+        QVERIFY(!QFileInfo::exists(Util::path("libraries/gone")) && QFileInfo::exists(Util::path("versions/list.json")));
+        QCOMPARE(tree(Util::path("instances")), before); // nobody's own files
+        QCOMPARE(s->spare().value("downloads").toDouble(), 0.0);
+
+        s->clean({ "logs", "undo" });
+        QTRY_VERIFY(!s->busy());
+        QVERIFY(!QFileInfo::exists(log) && QFileInfo::exists(own) && QFileInfo::exists(world));
+        QVERIFY(!QFileInfo::exists(Util::path("instances/twice/.history")));
+        // A version file that can't be read: nothing it may need is touched
+        put("libraries/gone/1/gone-1.jar");
+        Util::writeFile(Util::path("versions/broken/broken.json"), "{");
+        QVERIFY(Storage::unusedDownloads({ { "26.3", "", "" } }).contains(Util::path("libraries/gone/1/gone-1.jar")));
+        QVERIFY(!Storage::unusedDownloads({ { "26.3", "", "" }, { "broken", "", "" } }).contains(Util::path("libraries/gone/1/gone-1.jar")));
+    }
+
     void withoutNetwork()
     {
         m_net.close();

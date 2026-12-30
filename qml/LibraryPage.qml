@@ -7,6 +7,9 @@ Item {
     signal opened(string id)
     signal newWanted
     signal signInWanted
+    signal copyWanted(string id)
+    signal groupWanted(string id)
+    signal deleteWanted(string id)
 
     Label {
         id: heading
@@ -42,88 +45,136 @@ Item {
         M3Button { id: signIn; anchors { right: parent.right; rightMargin: 10; verticalCenter: parent.verticalCenter } style: "tonal"; text: qsTr("Sign in"); onClicked: root.signInWanted() }
     }
 
-    GridView {
+    // ---- Which instances, in which order, under which heading
+    property string sort: Core.remembered("sort", "played")
+    property var folded: String(Core.remembered("folded", "")).split("\n").filter(x => x)
+    property var sections: []
+    readonly property bool grouped: sections.some(s => s.name !== "")
+    readonly property var groups: { sections; return allGroups() }
+    function all() { const l = []; for (const id of Core.instances.list()) l.push(Core.instances.get(id)); return l }
+    function allGroups() { return [...new Set(all().map(g => g.group).filter(g => g))].sort((a, b) => a.localeCompare(b)) }
+    function arrange() {
+        const time = d => d && !isNaN(d.getTime()) ? d.getTime() : 0
+        const by = { played: (a, b) => Math.max(time(b.lastPlayed), time(b.created)) - Math.max(time(a.lastPlayed), time(a.created)), made: (a, b) => time(b.created) - time(a.created),
+                     most: (a, b) => b.playSeconds - a.playSeconds, name: (a, b) => a.name.localeCompare(b.name) }
+        const words = search.text.toLowerCase().split(" ").filter(w => w)
+        const some = all().filter(g => { const t = (g.name + " " + g.version + " " + (g.loader ? Core.loaders.title(g.loader) : "") + " " + g.group).toLowerCase(); return words.every(w => t.includes(w)) })
+        some.sort(by[sort] || by.played)
+        const names = [...new Set(some.map(g => g.group))].sort((a, b) => a === "" ? 1 : b === "" ? -1 : a.localeCompare(b))
+        const now = names.map(n => ({ name: n, ids: some.filter(g => g.group === n).map(g => g.instanceId) }))
+        if (JSON.stringify(now) !== JSON.stringify(sections)) sections = now
+    }
+    function fold(name) { folded = folded.includes(name) ? folded.filter(f => f !== name) : folded.concat([name]); Core.remember("folded", folded.join("\n")) }
+    onSortChanged: { Core.remember("sort", sort); arrange() }
+    Component.onCompleted: arrange()
+    Connections { target: Core.instances; function onCountChanged() { root.arrange() } function onInstanceChanged() { root.arrange() } }
+    Shortcut { sequence: "Ctrl+F"; enabled: root.visible && search.visible; onActivated: search.forceActiveFocus() }
+
+    Row {
+        visible: Core.instances.count > 1
+        anchors { left: heading.right; leftMargin: 26; verticalCenter: heading.verticalCenter }
+        spacing: 6
+        Field {
+            id: search
+            width: Math.max(150, Math.min(300, root.width - 560))
+            icon: Icons.search
+            placeholderText: qsTr("Search")
+            Accessible.name: qsTr("Search the library")
+            onTextChanged: root.arrange()
+            Keys.onEscapePressed: e => { if (text) text = ""; else { focus = false; e.accepted = false } }
+        }
+        IconButton { id: order; anchors.verticalCenter: parent.verticalCenter; icon: Icons.sort; tip: qsTr("Sort"); onClicked: sortMenu.at(order, 0, order.height + 6) }
+    }
+    PopMenu {
+        id: sortMenu
+        rows: [{ value: "played", text: qsTr("Last played") }, { value: "most", text: qsTr("Most played") }, { value: "name", text: qsTr("Name") }, { value: "made", text: qsTr("Newest") }].map(r => { r.on = r.value === root.sort; return r })
+        onPicked: v => root.sort = v
+    }
+    PopMenu {
+        id: menu
+        property string instanceId
+        property var game: ({})
+        width: 230
+        rows: { const idle = game.state_ === "idle"; return [{ text: qsTr("Play"), icon: Icons.play, value: "play", off: !idle }, { text: qsTr("Open its folder"), icon: Icons.folder, value: "folder" },
+               { text: qsTr("Make a copy"), icon: Icons.copy, value: "copy", off: !idle }, { text: game.group ? qsTr("Change the group") : qsTr("Put in a group"), icon: Icons.tag, value: "group" }, { line: true },
+               { text: qsTr("Move to Trash"), icon: Icons.trash, value: "trash", danger: true, off: !idle }] }
+        onPicked: v => {
+            if (v === "play") Core.play(instanceId)
+            else if (v === "folder") Core.instances.openFolder(instanceId)
+            else if (v === "copy") root.copyWanted(instanceId)
+            else if (v === "group") root.groupWanted(instanceId)
+            else root.deleteWanted(instanceId)
+        }
+    }
+
+    Flickable {
         id: grid
         anchors { left: parent.left; right: parent.right; top: hint.visible ? hint.bottom : heading.bottom; bottom: parent.bottom; leftMargin: 22; rightMargin: 14; topMargin: 14 }
         clip: true
+        contentHeight: stack.height + 20
         readonly property int columns: Math.max(1, Math.floor((width - 8) / 300))
-        cellWidth: Math.floor((width - 8) / columns)
-        cellHeight: 142
-        bottomMargin: 20
+        readonly property int cell: Math.floor((width - 8) / columns)
         boundsBehavior: Flickable.StopAtBounds
         interactive: false
-        model: Core.instances
         ScrollBar.vertical: ScrollBarM3 {}
         WheelScroller { flick: grid }
-        move: Transition { NumberAnimation { properties: "x,y"; duration: Theme.durSpatial; easing.type: Easing.BezierSpline; easing.bezierCurve: Theme.curveSpatial } }
-        moveDisplaced: move
-        displaced: move
-        removeDisplaced: move
-
-        delegate: Item {
-            id: cell
-            required property string instanceId
-            required property string name
-            required property string version
-            required property string colour
-            required property int iconIndex
-            required property var lastPlayed
-            required property var playSeconds
-            required property string state_
-            required property real progress
-            required property string status
-            required property string loader
-            required property string picture
-            readonly property bool preparing: state_ === "preparing"
-            width: grid.cellWidth
-            height: grid.cellHeight
-
-            Rectangle {
-                id: card
-                anchors.fill: parent
-                anchors.margins: 6
-                radius: area.pressed ? Theme.radiusLg : Theme.radiusXl
-                color: area.containsMouse ? Theme.surfaceContainerHigh : Theme.surfaceContainer
-                border.width: activeFocus ? 2 : 0
-                border.color: Theme.primary
-                activeFocusOnTab: true
-                Keys.onReturnPressed: root.opened(cell.instanceId)
-                Accessible.role: Accessible.Button
-                Accessible.name: cell.name
-                Behavior on radius { NumberAnimation { duration: Theme.durFastSpatial; easing.type: Easing.BezierSpline; easing.bezierCurve: Theme.curveFastSpatial } }
-                Behavior on color { ColorAnimation { duration: Theme.durEffects } }
-                MouseArea { id: area; anchors.fill: parent; hoverEnabled: true; cursorShape: Qt.PointingHandCursor; onClicked: root.opened(cell.instanceId) }
-
-                Tile { id: tile; x: 18; y: 18; art: cell.iconIndex; colour: cell.colour; picture: cell.picture; busy: cell.preparing }
+        Column {
+            id: stack
+            width: parent.width
+            Repeater {
+                model: root.sections
                 Column {
-                    anchors { left: tile.right; leftMargin: 14; right: play.left; rightMargin: 10; verticalCenter: tile.verticalCenter }
-                    spacing: 4
-                    Label { width: parent.width; text: cell.name; font.pixelSize: 17; font.weight: Font.Medium; elide: Text.ElideRight }
-                    Label { width: parent.width; text: Format.versionLine(cell.version, cell.loader, ""); color: Theme.textVariant; elide: Text.ElideRight }
-                }
-                PlayButton {
-                    id: play
-                    anchors { right: parent.right; rightMargin: 16; verticalCenter: tile.verticalCenter }
-                    gameState: cell.state_
-                    onClicked: gameState === "idle" ? Core.play(cell.instanceId) : Core.stop(cell.instanceId)
-                }
-                ProgressLine {
-                    visible: cell.preparing
-                    anchors { left: parent.left; right: parent.right; bottom: parent.bottom; margins: 20; bottomMargin: 14 }
-                    implicitHeight: 6
-                    value: cell.progress
-                }
-                Label {
-                    visible: !cell.preparing
-                    anchors { left: parent.left; right: parent.right; bottom: parent.bottom; margins: 20; bottomMargin: 12 }
-                    font.pixelSize: Theme.textSm
-                    color: cell.state_ === "running" ? Theme.green : Theme.dark5
-                    elide: Text.ElideRight
-                    text: cell.state_ === "running" ? (cell.status || qsTr("Running")) : Format.played(cell.lastPlayed, cell.playSeconds)
+                    id: section
+                    required property var modelData
+                    readonly property bool shut: root.grouped && root.folded.includes(modelData.name || "-") && !search.text
+                    width: stack.width
+                    Rectangle {
+                        id: title
+                        visible: root.grouped
+                        x: 6
+                        width: bar.width + 26
+                        height: 40
+                        radius: 20
+                        color: over.containsMouse ? Theme.alpha(Theme.textColor, Theme.hoverOpacity) : "transparent"
+                        border.width: activeFocus ? 2 : 0
+                        border.color: Theme.primary
+                        activeFocusOnTab: visible
+                        Keys.onReturnPressed: root.fold(section.modelData.name || "-")
+                        Keys.onSpacePressed: root.fold(section.modelData.name || "-")
+                        Accessible.role: Accessible.Button
+                        Accessible.name: section.modelData.name || qsTr("Without a group")
+                        Row {
+                            id: bar
+                            x: 10
+                            anchors.verticalCenter: parent.verticalCenter
+                            spacing: 8
+                            Text { anchors.verticalCenter: parent.verticalCenter; text: Icons.chevronDown; rotation: section.shut ? -90 : 0; font.family: Theme.iconFont; font.pixelSize: 20; color: Theme.textVariant
+                                   Behavior on rotation { NumberAnimation { duration: Theme.durFastSpatial; easing.type: Easing.BezierSpline; easing.bezierCurve: Theme.curveFastSpatial } } }
+                            Label { anchors.verticalCenter: parent.verticalCenter; text: section.modelData.name || qsTr("Without a group"); font.pixelSize: 15; font.weight: Font.Medium }
+                            Label { anchors.verticalCenter: parent.verticalCenter; text: section.modelData.ids.length; color: Theme.dark5 }
+                        }
+                        MouseArea { id: over; anchors.fill: parent; hoverEnabled: true; cursorShape: Qt.PointingHandCursor; onClicked: root.fold(section.modelData.name || "-") }
+                    }
+                    Grid {
+                        visible: !section.shut
+                        columns: grid.columns
+                        bottomPadding: root.grouped ? 12 : 0
+                        Repeater {
+                            model: section.shut ? [] : section.modelData.ids
+                            InstanceCard {
+                                required property string modelData
+                                instanceId: modelData
+                                width: grid.cell
+                                onOpened: root.opened(instanceId)
+                                onMenuWanted: (item, x, y) => { menu.instanceId = instanceId; menu.game = game; menu.at(item, x, y) }
+                            }
+                        }
+                    }
                 }
             }
         }
     }
+    Label { visible: Core.instances.count > 0 && root.sections.length === 0; anchors.centerIn: grid; text: qsTr("Nothing fits %1").arg(search.text); color: Theme.textVariant }
 
     Column {
         visible: Core.instances.count === 0

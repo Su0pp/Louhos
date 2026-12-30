@@ -1,5 +1,6 @@
 #include "core.h"
 #include "crash.h"
+#include "shared.h"
 
 #include <QClipboard>
 #include <QDesktopServices>
@@ -16,7 +17,7 @@ static const char ClientId[] = "70fbfa01-6e08-4e09-bda1-87feab3d8a0e";
 Core *Core::self = nullptr;
 
 Core::Core(QObject *parent)
-    : QObject(parent), m_versions(&m_net), m_loaders(&m_net), m_history(&m_instances), m_modCheck(&m_net, &m_instances),
+    : QObject(parent), m_versions(&m_net), m_loaders(&m_net), m_history(&m_instances), m_modCheck(&m_net, &m_instances), m_modSets(&m_instances), m_storage(&m_instances),
       m_content(&m_net, &m_instances), m_modrinth(&m_net, &m_instances, &m_content), m_worlds(&m_instances), m_packs(&m_net, &m_instances, &m_loaders, &m_versions, &m_worlds),
       m_accounts(&m_net, qEnvironmentVariable("LOUHOS_CLIENT_ID", QString::fromLatin1(ClientId)))
 {
@@ -29,6 +30,9 @@ Core::Core(QObject *parent)
     connect(&m_shots, &Shots::message, this, [this](const QString &t, bool e) { emit message(t, e, {}); });
     connect(&m_history, &History::message, this, [this](const QString &t, bool e) { emit message(t, e, {}); });
     connect(&m_history, &History::restored, this, [this](const QString &id) { if (id == m_content.instance()) m_content.refresh(); });
+    connect(&m_modSets, &ModSets::message, this, [this](const QString &t, bool e) { emit message(t, e, {}); });
+    connect(&m_modSets, &ModSets::switched, this, [this](const QString &id) { if (id == m_content.instance()) m_content.refresh(); });
+    connect(&m_storage, &Storage::message, this, [this](const QString &t, bool e) { emit message(t, e, {}); });
     connect(&m_worlds, &Worlds::jobsChanged, this, &Core::runningChanged);
     m_packs.fetchPictures();
     m_accounts.fetchHeads();
@@ -149,6 +153,22 @@ void Core::setWhilePlaying(const QString &w)
     emit settingsChanged();
 }
 
+void Core::setShareNew(const QString &parts)
+{
+    m_settings.setValue(QStringLiteral("instances/share"), Shared::parts(parts).join(u','));
+    emit settingsChanged();
+}
+
+void Core::share(const QString &id, const QString &list)
+{
+    const Instance *i = m_instances.find(id);
+    if (!i) return;
+    const QStringList now = Shared::parts(list), before = Shared::parts(i->share);
+    for (const QString &p : now)
+        if (!before.contains(p)) Shared::seed(id, i->version, p);
+    m_instances.update(id, { { "share", now.join(u',') } });
+}
+
 // Every version reads this one, and it's also what F11 changes. The rest of the file stays as it is.
 void Core::writeFullscreen(const QString &gameDir, bool on)
 {
@@ -181,6 +201,7 @@ void Core::prepare(const QString &id, bool verify, const QString &world)
 {
     const Instance *i = m_instances.find(id);
     if (!i || m_runs.contains(id) || i->state != QLatin1String("idle")) return;
+    if (m_storage.cleaning()) { emit message(tr("Louhos is cleaning up. Try again in a moment."), true, {}); return; }
     Run run;
     run.world = world;
     run.installer = new Installer(&m_net, this);
@@ -244,6 +265,7 @@ void Core::spawn(const QString &id, const Installed &in, const Accounts::Session
     l.classpath = in.classpath;
     l.logArg = in.logArg;
     l.memoryMb = i->memoryMb > 0 ? i->memoryMb : defaultMemoryMb();
+    if (!i->share.isEmpty()) Shared::bring(id, i->version, Shared::parts(i->share));
     const QVariantMap usual = defaultWindow();
     const QString mode = i->window.isEmpty() ? usual.value(QStringLiteral("mode")).toString() : i->window;
     if (mode == QLatin1String("windowed")) {
@@ -319,6 +341,7 @@ void Core::ended(const QString &id, int code, bool crashed)
     m_instances.addPlaytime(id, r.clock.elapsed() / 1000);
     m_instances.setState(id, QStringLiteral("idle"));
     const Instance *i = m_instances.find(id);
+    if (i && !i->share.isEmpty()) Shared::keep(id, i->version, Shared::parts(i->share), r.started);
     if ((code != 0 || crashed) && !r.stopping && i) {
         l->note(crashed ? tr("Minecraft was cut off (signal %1).").arg(code) : tr("Minecraft stopped with code %1.").arg(code), QStringLiteral("error"));
         explain(id, r.started);

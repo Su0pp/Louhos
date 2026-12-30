@@ -3,6 +3,7 @@
 #include "content.h"
 #include "history.h"
 #include "modcheck.h"
+#include "modsets.h"
 #include "gamelog.h"
 #include "installer.h"
 #include "instances.h"
@@ -10,6 +11,7 @@
 #include "modrinth.h"
 #include "packs.h"
 #include "shots.h"
+#include "storage.h"
 #include "worlds.h"
 #include "versions.h"
 #include <QElapsedTimer>
@@ -32,6 +34,9 @@ class Core : public QObject
     Q_PROPERTY(Content *content READ content CONSTANT)
     Q_PROPERTY(History *history READ history CONSTANT)
     Q_PROPERTY(ModCheck *modCheck READ modCheck CONSTANT)
+    Q_PROPERTY(ModSets *modSets READ modSets CONSTANT)
+    Q_PROPERTY(Storage *storage READ storage CONSTANT)
+    Q_PROPERTY(QString shareNew READ shareNew WRITE setShareNew NOTIFY settingsChanged) // what new instances share
     // { mode: auto, windowed or fullscreen, width, height }: for instances that don't say
     Q_PROPERTY(QVariantMap defaultWindow READ defaultWindow WRITE setDefaultWindow NOTIFY settingsChanged)
     Q_PROPERTY(QString whilePlaying READ whilePlaying WRITE setWhilePlaying NOTIFY settingsChanged) // keep, hide or close
@@ -59,6 +64,15 @@ public:
     LoaderList *loaders() { return &m_loaders; }
     History *history() { return &m_history; }
     ModCheck *modCheck() { return &m_modCheck; }
+    ModSets *modSets() { return &m_modSets; }
+    Storage *storage() { return &m_storage; }
+    QString shareNew() const { return m_settings.value(QStringLiteral("instances/share")).toString(); }
+    void setShareNew(const QString &parts);
+    // Which game settings an instance has in common with the others that do: controls,video,servers
+    Q_INVOKABLE void share(const QString &id, const QString &parts);
+    // How the library looks, from one start to the next
+    Q_INVOKABLE QVariant remembered(const QString &key, const QVariant &otherwise) const { return m_settings.value(QStringLiteral("library/") + key, otherwise); }
+    Q_INVOKABLE void remember(const QString &key, const QVariant &value) { m_settings.setValue(QStringLiteral("library/") + key, value); }
     QVariantMap defaultWindow() const;
     void setDefaultWindow(const QVariantMap &w);
     QString whilePlaying() const { return m_settings.value(QStringLiteral("look/whilePlaying"), QStringLiteral("keep")).toString(); }
@@ -130,6 +144,8 @@ private:
     LoaderList m_loaders;
     History m_history;
     ModCheck m_modCheck;
+    ModSets m_modSets;
+    Storage m_storage;
     Content m_content;
     Modrinth m_modrinth;
     Worlds m_worlds;

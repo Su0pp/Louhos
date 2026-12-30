@@ -771,7 +771,7 @@ static bool copyFile(const QString &from, const QString &to)
 }
 
 QString Packs::copyTree(const QString &from, const QString &to, bool official, const std::shared_ptr<std::atomic<bool>> &stop,
-                        const std::function<void(double)> &progress)
+                        const std::function<void(double)> &progress, const QStringList &without)
 {
     // What belongs to the launcher itself, not to the game's folder.
     static const QSet<QString> theirs{ "assets", "libraries", "versions", "bin", "runtime", "natives", "webcache", "webcache2", "logs", "crash-reports",
@@ -788,7 +788,7 @@ QString Packs::copyTree(const QString &from, const QString &to, bool official, c
         dirs << t;
         for (const QFileInfo &e : QDir(f).entryInfoList(QDir::AllEntries | QDir::Hidden | QDir::NoDotAndDotDot)) {
             const QString n = e.fileName();
-            if (top && (n == QLatin1String("logs") || (official && (theirs.contains(n) || n.startsWith(QLatin1String("launcher")))))) continue;
+            if (top && (without.contains(n) || n == QLatin1String("logs") || (official && (theirs.contains(n) || n.startsWith(QLatin1String("launcher")))))) continue;
             // Links are followed: the copy shouldn't share a world with the original.
             if (e.isDir()) walk(e.filePath(), t + u'/' + n, false);
             else if (e.isFile()) { files << Entry{ e.filePath(), t + u'/' + n, e.size() }; total += e.size(); }
@@ -845,5 +845,54 @@ void Packs::import(int row)
             else { back(); self->fail(j, error); }
         }, Qt::QueuedConnection);
     });
+    });
+}
+
+void Packs::copy(const QString &id, const QString &name, bool worlds, bool shots)
+{
+    const Instance *from = m_store->find(id);
+    if (!from) return;
+    if (from->state != QLatin1String("idle")) { emit message(tr("Close %1 first.").arg(from->name), true); return; }
+    Instance i = *from;
+    const QString game = from->gameDir(), picture = from->picturePath();
+    i.id.clear();
+    i.name = name.trimmed().isEmpty() ? tr("%1 (copy)").arg(from->name) : name.trimmed();
+    i.created = {};
+    i.lastPlayed = {};
+    i.playSeconds = 0;
+    i.picture.clear(); // once it's there
+    const JobPtr j = begin(i);
+    if (!j) return;
+    // So it isn't started, and its worlds written to, in the meantime.
+    m_store->setState(id, QStringLiteral("preparing"), -1, tr("Being copied"));
+    QStringList without{ QStringLiteral("crash-reports") };
+    if (!worlds) without << QStringLiteral("saves");
+    if (!shots) without << QStringLiteral("screenshots");
+    QPointer<Packs> self(this);
+    QThreadPool::globalInstance()->start([self, j, id, game, picture, without] {
+        const QString to = Util::path(QStringLiteral("instances/%1").arg(j->id)), root = Util::path(QStringLiteral("instances/%1").arg(id));
+        double shown = -1;
+        const QString error = copyTree(game, to + QStringLiteral("/minecraft"), false, j->stop, [&](double p) {
+            if (p - shown < 0.01 && p < 1) return;
+            shown = p;
+            QMetaObject::invokeMethod(qApp, [self, j, p] {
+                if (self && !*j->stop) self->m_store->setState(j->id, QStringLiteral("preparing"), p, tr("Copying, %1%").arg(int(p * 100)));
+            }, Qt::QueuedConnection);
+        }, without);
+        if (*j->stop) QDir(to).removeRecursively(); // cancelled while a file was on its way
+        else for (const QString &f : { root + QStringLiteral("/content.json"), root + QStringLiteral("/sets.json") })
+            if (QFileInfo::exists(f)) QFile::copy(f, to + u'/' + QFileInfo(f).fileName());
+        QMetaObject::invokeMethod(qApp, [self, j, id, error, picture] {
+            if (!self) return;
+            self->m_store->setState(id, QStringLiteral("idle"));
+            if (*j->stop) return;
+            if (!error.isEmpty()) { self->fail(j, error); return; }
+            if (QFile f(picture); !picture.isEmpty() && f.open(QIODevice::ReadOnly)) self->m_store->setPicture(j->id, f.readAll());
+            const Instance *i = self->m_store->find(j->id);
+            const QString name = i ? i->name : QString();
+            self->clean(j);
+            self->m_store->finish(j->id);
+            emit self->message(tr("%1 is ready.").arg(name), false);
+        }, Qt::QueuedConnection);
     });
 }

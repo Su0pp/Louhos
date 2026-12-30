@@ -6,6 +6,7 @@ Item {
     id: root
     property string instanceId
     property string tab: "mod" // mod, resourcepack, shader, worlds, shots, log, settings
+    readonly property bool mods: tab === "mod" && !!game.loader
     readonly property bool contentTab: ["mod", "resourcepack", "shader"].includes(tab)
     // contentTab may not have caught up yet when this runs
     onTabChanged: if (["mod", "resourcepack", "shader"].includes(tab)) Core.content.kind = tab
@@ -16,10 +17,13 @@ Item {
     property var findings: []
     Connections { target: Core; function onCrashChanged(id) { if (id === root.instanceId) root.findings = Core.crash(id) } }
     signal deleteWanted(string id)
+    signal copyWanted(string id)
+    signal groupWanted(string id)
+    signal askName(string title, string words, string now, string action, var then)
 
     // Keeps showing the last one while fading out.
     function load() { if (instanceId) { const g = Core.instances.get(instanceId); if (g.instanceId) game = g } }
-    onInstanceIdChanged: { load(); browsing = false; if (instanceId) { Core.content.instance = instanceId; Core.worlds.instance = instanceId; Core.shots.instance = instanceId; findings = Core.crash(instanceId) } }
+    onInstanceIdChanged: { load(); browsing = false; if (instanceId) { Core.content.instance = instanceId; Core.worlds.instance = instanceId; Core.shots.instance = instanceId; Core.modSets.instance = instanceId; findings = Core.crash(instanceId) } }
     Connections { target: Core.instances; function onInstanceChanged(id) { if (id === root.instanceId) root.load() } }
     readonly property string state_: game.state_ || "idle"
     readonly property bool idle: state_ === "idle"
@@ -82,8 +86,10 @@ Item {
             anchors.right: parent.right
             anchors.verticalCenter: parent.verticalCenter
             IconButton { visible: root.contentTab; enabled: root.idle; icon: Icons.undo; tip: qsTr("Undo changes"); onClicked: historyDialog.start(root.game) }
-            IconButton { visible: root.tab === "log"; enabled: log.count > 0; icon: Icons.copy; tip: qsTr("Copy the log"); onClicked: log.model.copyAll() }
+            IconButton { visible: root.tab === "log"; enabled: log.count > 0; icon: Icons.clipboard; tip: qsTr("Copy the log"); onClicked: log.model.copyAll() }
             IconButton { icon: Icons.folder; tip: qsTr("Open its folder"); onClicked: root.contentTab ? Core.content.openFolder() : root.tab === "worlds" ? Core.worlds.openFolder() : root.tab === "shots" ? Core.shots.openFolder() : Core.instances.openFolder(root.instanceId) }
+            IconButton { visible: root.mods; enabled: root.idle; icon: Icons.speed; tip: qsTr("Add performance mods"); onClicked: Core.modrinth.addPerformance(root.instanceId) }
+            IconButton { visible: !root.contentTab; enabled: root.idle; icon: Icons.copy; tip: qsTr("Make a copy"); onClicked: root.copyWanted(root.instanceId) }
             IconButton { enabled: root.idle; icon: Icons.repair; tip: qsTr("Check and repair files"); onClicked: Core.repair(root.instanceId) }
             IconButton { enabled: root.idle; icon: Icons.trash; tip: qsTr("Move to Trash"); onClicked: root.deleteWanted(root.instanceId) }
         }
@@ -96,6 +102,7 @@ Item {
         onBrowse: kind => { root.browsing = true; browse.start(kind) }
         onLoaderWanted: versionDialog.start()
         onPackWanted: root.packWanted(root.game)
+        onAskName: (t, w, n, a, f) => root.askName(t, w, n, a, f)
     }
     WorldsTab {
         visible: root.tab === "worlds"
@@ -196,6 +203,16 @@ Item {
             SettingRow {
                 title: qsTr("Look")
                 M3Button { style: "tonal"; icon: root.game.picture ? Icons.image : Icons.art[root.game.iconIndex || 0]; text: qsTr("Change"); onClicked: lookDialog.open() }
+            }
+            SettingRow {
+                title: qsTr("Group")
+                detail: qsTr("Its heading in the library")
+                M3Button { style: "tonal"; icon: Icons.tag; text: root.game.group || qsTr("None"); onClicked: root.groupWanted(root.instanceId) }
+            }
+            SettingRow {
+                title: qsTr("Game settings in common")
+                detail: root.game.share ? qsTr("What you change here while playing goes for every instance that shares it, and the other way round.") : qsTr("Pick what this instance shares with others.")
+                ShareChooser { share: root.game.share || ""; onSaved: s => Core.share(root.instanceId, s) }
             }
             SettingRow {
                 title: qsTr("Memory")

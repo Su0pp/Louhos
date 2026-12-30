@@ -40,6 +40,13 @@ QtObject {
 
     readonly property string undo:     g(0xF054C)
 
+    readonly property string clipboard: g(0xF014E)
+    readonly property string layers:   g(0xF0328)
+    readonly property string sort:     g(0xF04BF)
+    readonly property string tag:      g(0xF04F9)
+    readonly property string disk:     g(0xF02CA)
+    readonly property string speed:    g(0xF04C5)
+
     readonly property string chevronDown: g(0xF0140)
 
     // What an instance can look like

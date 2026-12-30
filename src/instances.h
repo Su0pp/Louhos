@@ -17,6 +17,8 @@ struct Instance {
     QString pack, packVersion; // Modrinth modpack it was made from
     int memoryMb = 0, width = 0, height = 0; // 0 = the default
     QString window; // auto (Minecraft decides), windowed, fullscreen; empty: as in Settings
+    QString group;       // in the library
+    QString share;       // game settings in common with others: controls,video,servers
     QString javaPath, javaArgs, wrapper;
     // Not saved
     QString state = QStringLiteral("idle"); // idle, preparing, running
@@ -39,6 +41,7 @@ public:
     QVariant data(const QModelIndex &i, int role) const override;
     QHash<int, QByteArray> roleNames() const override;
     QStringList ids() const;
+    Q_INVOKABLE QStringList list() const { return ids(); }
     int count() const { return int(m_list.size()); }
 
     const Instance *find(const QString &id) const;

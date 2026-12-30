@@ -30,6 +30,9 @@ account that owns Minecraft: Java Edition. Without one, only Minecraft's own dem
   another version of the modpack keeps the mods you added and the settings you changed
 - Updates for mods, resource packs and shaders, one at a time or all together. Replaced files go to the Trash, and mods
   that aren't made for the instance's Minecraft version are marked
+- A library with search, sorting and groups, and copies of instances, with or without their worlds
+- Controls, video and sound settings and the server list in common between the instances you choose
+- Sets of mods to switch between, and a set of well-known performance mods to add to an instance
 - Before changing Minecraft version, a check of which mods have a version for it. They can change along, with the others switched off
 - Undo for the mods, resource packs and shaders of an instance: what was there before each of the last 15 changes is kept
 - Importing instances from Prism Launcher, MultiMC and the official launcher, with worlds, mods and settings. They are
@@ -46,6 +49,7 @@ account that owns Minecraft: Java Edition. Without one, only Minecraft's own dem
 - Sign-in with Microsoft in your browser. With more than one account, you switch between them on the library page
 - Minecraft in a window of the size you choose or fullscreen, for all instances or each one
 - Hiding or closing Louhos' window while you play
+- A page that shows what takes up disk space, and removes downloads no instance uses any more
 - Memory, Java arguments, wrapper command (such as `gamemoderun`) and Java for each instance
 - Colours from the wallpaper set by NewShell or hyprpaper, or plain Tokyo Night
 - Instances in [Pelihalli](https://github.com/Su0pp/Pelihalli)'s library, and starting them from scripts or shortcuts
@@ -61,7 +65,7 @@ account that owns Minecraft: Java Edition. Without one, only Minecraft's own dem
 - [x] **4. Around the game:** worlds and backups, screenshots, help with reading crashes, updating a whole modpack
 - [x] **5. Integration:** starting instances from [Pelihalli](https://github.com/Su0pp/Pelihalli), colours from the wallpaper
 - [x] **6. Safer updates:** checking mods before changing Minecraft version, undo, window size and fullscreen, hiding Louhos while playing
-- [ ] **7. More instances, less work:** copying an instance, searching, sorting and grouping the library, the same game
+- [x] **7. More instances, less work:** copying an instance, searching, sorting and grouping the library, the same game
       settings in several instances, sets of mods to switch together, a set of performance mods, a page for disk space
 - [ ] **8. Sharing:** exporting an instance as an `.mrpack`, data packs, searching the log and sharing it, showing what
       you play on Discord
@@ -130,6 +134,7 @@ sudo cmake --install build      # install it
 | Path | Contents |
 |---|---|
 | `~/.local/share/louhos/instances/` | Your instances. The game's folder is `minecraft/` inside each one, world backups are in `backups/`, and what Undo needs is in `.history/` |
+| `~/.local/share/louhos/shared/` | Game settings instances have in common |
 | `~/.local/share/louhos/{versions,loaders,libraries,assets,java}/` | Downloaded files, shared by all instances |
 | `~/.config/louhos/louhos.conf` | Settings |
 
