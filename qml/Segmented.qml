@@ -7,6 +7,7 @@ Row {
     property var options: [] // [{ value, text, icon }]
     property bool compact: false // only the chosen one keeps its words
     property var value
+    property int pad: 32 // around the words
     signal picked(var value)
     spacing: 3
     Repeater {
@@ -15,7 +16,7 @@ Row {
             required property var modelData
             readonly property bool on: root.value === modelData.value
             readonly property bool small: root.compact && !on && !!modelData.icon
-            width: small ? 44 : label.implicitWidth + 32
+            width: small ? 44 : label.implicitWidth + root.pad
             Accessible.role: Accessible.RadioButton
             Accessible.name: modelData.text
             Accessible.checked: on

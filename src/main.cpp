@@ -26,6 +26,7 @@ class Pictures : public QQmlNetworkAccessManagerFactory
         using QNetworkAccessManager::QNetworkAccessManager;
         QNetworkReply *createRequest(Operation op, const QNetworkRequest &r, QIODevice *d) override
         {
+            if (r.url().scheme() == QLatin1String("data")) return QNetworkAccessManager::createRequest(op, r, d); // it is the picture
             QNetworkRequest q = Util::request(r.url());
             q.setAttribute(QNetworkRequest::CacheLoadControlAttribute, QNetworkRequest::PreferCache);
             return QNetworkAccessManager::createRequest(op, q, d);

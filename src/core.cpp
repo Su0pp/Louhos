@@ -26,7 +26,7 @@ Core::Core(QObject *parent)
     : QObject(parent), m_versions(&m_net), m_loaders(&m_net), m_history(&m_instances), m_modCheck(&m_net, &m_instances), m_modVersions(&m_net, &m_instances), m_packExport(&m_net, &m_instances), m_modSets(&m_instances), m_hunt(&m_instances), m_storage(&m_instances),
       m_content(&m_net, &m_instances), m_modrinth(&m_net, &m_instances, &m_content), m_worlds(&m_instances), m_packs(&m_net, &m_instances, &m_loaders, &m_versions, &m_worlds),
       m_accounts(&m_net, qEnvironmentVariable("LOUHOS_CLIENT_ID", QString::fromLatin1(ClientId))),
-      m_servers(&m_instances), m_skins(&m_net, &m_accounts)
+      m_servers(&m_instances), m_skins(&m_net, &m_accounts), m_schematics(&m_instances), m_stats(&m_instances, &m_accounts)
 {
     self = this;
     connect(&m_instances, &InstanceStore::failed, this, [this](const QString &m) { emit message(m, true, {}); });
@@ -36,6 +36,7 @@ Core::Core(QObject *parent)
     connect(&m_worlds, &Worlds::message, this, [this](const QString &t, bool e) { emit message(t, e, {}); });
     connect(&m_servers, &Servers::message, this, [this](const QString &t, bool e) { emit message(t, e, {}); });
     connect(&m_skins, &Skins::message, this, [this](const QString &t, bool e) { emit message(t, e, {}); });
+    connect(&m_schematics, &Schematics::message, this, [this](const QString &t, bool e) { emit message(t, e, {}); });
     connect(&m_shots, &Shots::message, this, [this](const QString &t, bool e) { emit message(t, e, {}); });
     connect(&m_history, &History::message, this, [this](const QString &t, bool e) { emit message(t, e, {}); });
     connect(&m_history, &History::restored, this, [this](const QString &id) { if (id == m_content.instance()) m_content.refresh(); });
@@ -500,6 +501,7 @@ void Core::ended(const QString &id, int code, bool crashed)
     r.process->deleteLater();
     tellDiscord();
     m_instances.addPlaytime(id, r.clock.elapsed() / 1000);
+    if (const Instance *i = m_instances.find(id)) m_stats.record(*i, r.started, r.clock.elapsed() / 1000);
     m_instances.setState(id, QStringLiteral("idle"));
     const Instance *i = m_instances.find(id);
     if (i && !i->share.isEmpty()) Shared::keep(id, i->version, Shared::parts(i->share), r.started);

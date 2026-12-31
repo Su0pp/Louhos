@@ -51,6 +51,9 @@ account that owns Minecraft: Java Edition. Without one, only Minecraft's own dem
 - A collection of skins with a preview that turns, putting one on, and choosing between the capes your account owns
 - Showing your capes from OptiFine, MinecraftCapes, LabyMod and Cosmetica next to them, if you switch that on
 - Screenshots, with a viewer
+- Schematics for Litematica and Create: size, blocks and picture of each, adding, renaming, and copying them to other instances
+- A page with your playtime by day, instance and version, and what Minecraft itself counts in your worlds: what you mined,
+  crafted and killed, how far you travelled, and more
 - After a crash, what probably went wrong and a button that helps: finding a missing mod, switching off a broken one,
   changing the memory
 - Finding the mod behind a problem: Louhos switches half of the mods off, you say whether the problem is still there, and
@@ -72,27 +75,6 @@ account that owns Minecraft: Java Edition. Without one, only Minecraft's own dem
 - What you're playing on Discord: the version or modpack, alone or on a server, and for how long. Showing which server
   is a separate setting that starts switched off
 - Playtime, and starting offline once a version is installed and you have signed in
-
-## Roadmap
-
-- [x] **1. The basics:** instances, downloads, Java, Microsoft sign-in
-- [x] **2. Mods:** Fabric, NeoForge, Forge and Quilt; finding and installing mods, shaders and resource packs
-      from Modrinth, with the other mods they need
-- [x] **3. Modpacks:** installing them from Modrinth, updating mods, importing instances from Prism Launcher
-      and the official launcher
-- [x] **4. Around the game:** worlds and backups, screenshots, help with reading crashes, updating a whole modpack
-- [x] **5. Integration:** starting instances from [Pelihalli](https://github.com/Su0pp/Pelihalli), colours from the wallpaper
-- [x] **6. Safer updates:** checking mods before changing Minecraft version, undo, window size and fullscreen, hiding Louhos while playing
-- [x] **7. More instances, less work:** copying an instance, searching, sorting and grouping the library, the same game
-      settings in several instances, sets of mods to switch together, a set of performance mods, a page for disk space
-- [x] **8. Sharing:** exporting an instance as an `.mrpack`, data packs, searching the log and sharing it, showing what
-      you play on Discord
-- [x] **9. NixOS:** a flake, with the Java and libraries Minecraft needs there
-- [x] **10. Optimisation:** less work for the processor when opening an instance and while a game runs
-- [x] **11. Your player:** skins, the capes your account owns, and a server list with who's online
-- [x] **12. More say over mods:** picking and keeping versions, reading what changed before updating, search and filters
-- [x] **13. Trouble and speed:** finding the mod that breaks the game, switches for GameMode, MangoHud and the graphics card
-- [ ] **14. Looking back:** a page with playtime and Minecraft's own statistics, and a tab for schematics
 
 ## Starting an instance from elsewhere
 
@@ -200,6 +182,7 @@ For the GameMode switch, set `programs.gamemode.enable = true;` in your system's
 | Path | Contents |
 |---|---|
 | `~/.local/share/louhos/instances/` | Your instances. The game's folder is `minecraft/` inside each one, world backups are in `backups/`, and what Undo needs is in `.history/` |
+| `~/.local/share/louhos/playtime.json` | How much you played each day |
 | `~/.local/share/louhos/shared/` | Game settings instances have in common |
 | `~/.local/share/louhos/{versions,loaders,libraries,assets,java}/` | Downloaded files, shared by all instances |
 | `~/.config/louhos/louhos.conf` | Settings |

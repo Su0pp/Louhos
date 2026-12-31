@@ -14,7 +14,9 @@
 #include "modrinth.h"
 #include "packexport.h"
 #include "packs.h"
+#include "schematics.h"
 #include "servers.h"
+#include "stats.h"
 #include "shots.h"
 #include "skins.h"
 #include "storage.h"
@@ -61,6 +63,8 @@ class Core : public QObject
     Q_PROPERTY(Packs *packs READ packs CONSTANT)
     Q_PROPERTY(Worlds *worlds READ worlds CONSTANT)
     Q_PROPERTY(Shots *shots READ shots CONSTANT)
+    Q_PROPERTY(Schematics *schematics READ schematics CONSTANT)
+    Q_PROPERTY(Stats *stats READ stats CONSTANT)
     Q_PROPERTY(Servers *servers READ servers CONSTANT)
     Q_PROPERTY(Skins *skins READ skins CONSTANT)
     Q_PROPERTY(Accounts *accounts READ accounts CONSTANT)
@@ -126,6 +130,8 @@ public:
     Packs *packs() { return &m_packs; }
     Worlds *worlds() { return &m_worlds; }
     Shots *shots() { return &m_shots; }
+    Schematics *schematics() { return &m_schematics; }
+    Stats *stats() { return &m_stats; }
     Servers *servers() { return &m_servers; }
     Skins *skins() { return &m_skins; }
     Accounts *accounts() { return &m_accounts; }
@@ -213,6 +219,8 @@ private:
     Accounts m_accounts;
     Servers m_servers;
     Skins m_skins;
+    Schematics m_schematics;
+    Stats m_stats;
     QHash<QString, Run> m_runs;
     QHash<QString, GameLog *> m_logs;
 };

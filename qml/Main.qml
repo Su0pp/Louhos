@@ -124,6 +124,7 @@ ApplicationWindow {
         Item { width: 1; height: 8 }
         RailItem { icon: Icons.cube; text: qsTr("Library"); to: "library" }
         RailItem { icon: Icons.shirt; text: qsTr("Skins"); to: "skins" }
+        RailItem { icon: Icons.chart; text: qsTr("Stats"); to: "stats" }
         RailItem { icon: Icons.account; text: qsTr("Accounts"); to: "accounts" }
         RailItem { icon: Icons.settings; text: qsTr("Settings"); to: "settings" }
     }
@@ -188,6 +189,13 @@ ApplicationWindow {
             PageFade on opacity {}
             onSignInWanted: win.page = "accounts"
             onRenameWanted: (file, name) => nameDialog.ask(qsTr("Rename the skin"), "", name, qsTr("Save"), [], false, n => Core.skins.rename(file, n))
+        }
+        StatsPage {
+            anchors.fill: parent
+            opacity: win.page === "stats" ? 1 : 0
+            visible: opacity > 0
+            PageFade on opacity {}
+            onOpened: id => win.openInstance(id)
         }
         AccountsPage {
             anchors.fill: parent

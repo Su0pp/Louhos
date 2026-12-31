@@ -65,7 +65,7 @@ public:
     int jobs() const { return int(m_jobs.size()); }
 
     static World read(const QString &dir); // no name: not a world
-    static QVariantMap readNbt(const QByteArray &data, bool *ok = nullptr);
+    static QVariantMap readNbt(const QByteArray &data, bool *ok = nullptr, const QStringList &without = {}); // without: groups to pass over. Then a file cut short gives what came before
     static QByteArray gunzip(const QString &file);
     using Stop = std::shared_ptr<std::atomic<bool>>;
     static QString writeZip(const QString &dir, const QString &zip, const Stop &stop, const std::function<void(double)> &progress);

@@ -41,6 +41,7 @@ struct Nbt {
     const QByteArray &d;
     qsizetype at = 0;
     bool bad = false;
+    QStringList without{};
     template<typename T> T num()
     {
         if (at + qsizetype(sizeof(T)) > d.size()) { bad = true; return {}; }
@@ -57,6 +58,28 @@ struct Nbt {
         return s;
     }
     void skip(qint64 n) { if (n < 0 || at + n > d.size()) bad = true; else at += n; }
+    void pass(int type, int depth)
+    {
+        if (depth > 64) bad = true;
+        if (bad) return;
+        static constexpr int plain[] = { 0, 1, 2, 4, 8, 4, 8 };
+        if (type >= 1 && type <= 6) skip(plain[type]);
+        else if (type == 8) skip(num<quint16>());
+        else if (type == 9) {
+            const int t = num<qint8>();
+            const qint32 n = num<qint32>();
+            if (t >= 1 && t <= 6) skip(qint64(n) * plain[t]);
+            else for (qint32 i = 0; i < n && !bad; ++i) { if (t == 0) bad = true; pass(t, depth + 1); }
+        } else if (type == 10) {
+            while (!bad) {
+                const int t = num<qint8>();
+                if (t == 0 || bad) break;
+                skip(num<quint16>());
+                pass(t, depth + 1);
+            }
+        } else if (type == 7 || type == 11 || type == 12) skip(qint64(num<qint32>()) * (type == 7 ? 1 : type == 11 ? 4 : 8));
+        else bad = true;
+    }
     QVariant value(int type, int depth)
     {
         if (depth > 64) bad = true;
@@ -86,11 +109,17 @@ struct Nbt {
                 const int t = num<qint8>();
                 if (t == 0 || bad) break;
                 const QString k = text();
+                if (without.contains(k)) { pass(t, depth + 1); continue; }
                 m.insert(k, value(t, depth + 1));
             }
             return m;
         }
-        case 11: skip(qint64(num<qint32>()) * 4); return {};
+        case 11: { // small ones can be a picture
+            const qint64 n = num<qint32>();
+            const qsizetype from = at;
+            skip(n * 4);
+            return bad || n > 512 * 512 || without.isEmpty() ? QVariant() : QVariant(QByteArray(d.constData() + from, qsizetype(n * 4)));
+        }
         case 12: skip(qint64(num<qint32>()) * 8); return {};
         }
         bad = true;
@@ -99,14 +128,15 @@ struct Nbt {
 };
 }
 
-QVariantMap Worlds::readNbt(const QByteArray &data, bool *ok)
+QVariantMap Worlds::readNbt(const QByteArray &data, bool *ok, const QStringList &without)
 {
     Nbt n{ data };
+    n.without = without;
     QVariantMap m;
     if (n.num<qint8>() == 10) { n.text(); m = n.value(10, 0).toMap(); }
     else n.bad = true;
     if (ok) *ok = !n.bad;
-    return n.bad ? QVariantMap() : m;
+    return n.bad && without.isEmpty() ? QVariantMap() : m;
 }
 
 Worlds::World Worlds::read(const QString &dir)

@@ -1756,6 +1756,180 @@ private slots:
         s->create("Light", "Standard");
     }
 
+    void playtime()
+    {
+        Stats *s = m_core->stats();
+        const QString id = m_core->instances()->create("Counting", "26.3", "release", 0, "red", "fabric", "0.20.1");
+        const Instance *i = m_core->instances()->find(id);
+        const QString logs = i->gameDir() + "/logs/";
+        Util::writeFile(logs + "2026-01-01-1.log.gz", gz("[23:30:00] [main/INFO]: Loading Minecraft 26.2 with Fabric Loader 0.19\n    at x\n[23:59:30] [Render thread/INFO]: Stopping!\n"));
+        Util::writeFile(logs + "2026-01-01-2.log.gz", gz("[10:00:00] [main/INFO]: x\n[10:10:00] [x]: Stopping!\n"));
+        Util::writeFile(logs + "2026-01-02-1.log.gz", gz("[01Jan2026 23:59:00.123] [main/INFO]: x\n[02Jan2026 00:01:00.456] [x]: y\n"));
+        Util::writeFile(logs + "2026-01-03-1.log.gz", gz("nothing\n"));
+        const auto l = Stats::fromLogs(logs, "26.3");
+        QCOMPARE(l.keys(), QStringList({ "2026-01-01", "2026-01-02" }));
+        QCOMPARE(l["2026-01-01"], (QMap<QString, qint64>{ { "26.2", 1770 }, { "26.3", 600 } }));
+        QCOMPARE(l["2026-01-02"]["26.3"], qint64(120));
+
+        // Over midnight, and a day the logs know too
+        s->record(*i, QDateTime(QDate(2026, 1, 2), QTime(23, 0)), 2 * 3600);
+        const QString key = [&] { const O all = Util::readJson(Util::path("playtime.json")); for (const QString &k : all.keys()) if (k.startsWith(id + "@")) return k; return QString(); }();
+        const auto days = [&] { return Util::readJson(Util::path("playtime.json")).value(key).toObject().value("days").toObject(); };
+        QCOMPARE(days().value("2026-01-02").toObject().value("26.3").toInt(), 3600);
+        QCOMPARE(days().value("2026-01-03").toObject().value("26.3").toInt(), 3600);
+        s->look();
+        QTRY_VERIFY(!s->reading() && !s->counting());
+        QCOMPARE(days().value("2026-01-01").toObject().value("26.2").toInt(), 1770);
+        QCOMPARE(days().value("2026-01-02").toObject().value("26.3").toInt(), 3600); // what was counted wins
+        s->look(); // the logs only once
+        QVERIFY(!s->reading());
+        QTRY_VERIFY(!s->counting());
+
+        const auto day = [](qint64 n, const char *v = "26.3") { return O{ { QString::fromLatin1(v), n } }; };
+        const O data{ { key, O{ { "id", id }, { "name", "old name" }, { "days", O{ { "2026-03-01", day(100) }, { "2026-03-02", day(200, "1.12.2") }, { "2026-03-04", day(50) }, { "2025-01-01", day(7) } } } } },
+                      { "gone@1", O{ { "id", "gone" }, { "name", "Gone" }, { "days", O{ { "2026-03-03", day(1000) } } } } } };
+        m_core->instances()->addPlaytime(id, 407);
+        const QDate today(2026, 3, 4);
+        QVariantMap w = s->sum(data, "week", today);
+        QCOMPARE(w["total"].toInt(), 1350);
+        QCOMPARE(w["days"].toInt(), 4);
+        QCOMPARE(w["streak"].toInt(), 4);
+        QCOMPARE(w["longest"].toInt(), 1000);
+        QCOMPARE(w["bars"].toList().size(), 7);
+        QCOMPARE(w["bars"].toList().last().toMap()["seconds"].toInt(), 50);
+        QCOMPARE(w["instances"].toList().at(0).toMap()["name"].toString(), QString("Gone"));
+        QCOMPARE(w["instances"].toList().at(0).toMap()["id"].toString(), QString());
+        QCOMPARE(w["instances"].toList().at(1).toMap()["name"].toString(), QString("Counting"));
+        QCOMPARE(w["versions"].toList().at(1).toMap()["name"].toString(), QString("1.12.2"));
+        QCOMPARE(s->sum(data, "month", today)["bars"].toList().size(), 30);
+        const QVariantMap y = s->sum(data, "year", today);
+        QCOMPARE(y["bars"].toList().size(), 12);
+        QCOMPARE(y["bars"].toList().last().toMap()["seconds"].toInt(), 1350);
+        const QVariantMap all = s->sum(data, "all", today);
+        QCOMPARE(all["bars"].toList().size(), 15);
+        qint64 counting = 0;
+        for (const QVariant &v : all["instances"].toList()) if (v.toMap()["name"] == "Counting") counting = v.toMap()["seconds"].toInt();
+        QCOMPARE(counting, qint64(407)); // 357 have a day, 50 don't
+        QVERIFY(all["undated"].toInt() >= 50);
+
+        // A game adds itself
+        const auto total = [&] { qint64 n = 0; const O d = days(); for (const QJsonValue &v : d) { const O o = v.toObject(); for (const QJsonValue &x : o) n += x.toInteger(); } return n; };
+        const qint64 before = total();
+        Util::writeFile(i->gameDir() + "/slow", "x");
+        m_core->play(id);
+        waitFor(id, "running");
+        QTest::qWait(1200);
+        m_core->stop(id);
+        waitFor(id, "idle");
+        QVERIFY(total() > before);
+        QFile::remove(i->gameDir() + "/slow");
+    }
+    void countedByMinecraft()
+    {
+        const QString id = m_core->instances()->create("Worlds counted", "26.3", "release", 0, "red"), saves = m_core->instances()->find(id)->gameDir() + "/saves/";
+        const QByteArray mine = StandIn::json({ { "stats", O{ { "minecraft:custom", O{ { "minecraft:play_time", 72000 }, { "minecraft:walk_one_cm", 150000 }, { "minecraft:boat_one_cm", 50000 }, { "minecraft:fall_one_cm", 999999 }, { "minecraft:deaths", 2 }, { "minecraft:mob_kills", 5 }, { "minecraft:jump", 9 } } },
+            { "minecraft:mined", O{ { "minecraft:deepslate_diamond_ore", 3 }, { "minecraft:stone", 40 } } }, { "minecraft:killed", O{ { "minecraft:zombie", 5 } } } } } });
+        Util::writeFile(saves + "new/players/stats/11111111-2222-3333-4444-555555555555.json", mine);
+        Util::writeFile(saves + "new/level.dat", level("Brand new", true));
+        Util::writeFile(saves + "old/stats/11111111-2222-3333-4444-555555555555.json", "{\"stat.mineBlock.minecraft.stone\":10,\"stat.killEntity.CaveSpider\":2,\"stat.playOneMinute\":1200,\"stat.walkOneCm\":100,\"stat.deaths\":1,\"achievement.x\":{\"value\":1}}");
+        QDir().mkpath(saves + "empty");
+        // A friend's, once the account is known
+        Util::writeFile(saves + "new/players/stats/99999999-2222-3333-4444-555555555555.json", mine);
+        QCOMPARE(Stats::files(saves + "new", { "11111111222233334444555555555555" }).size(), 1);
+        QCOMPARE(Stats::files(saves + "new", { "abc" }).size(), 2);
+        QFile::remove(saves + "new/players/stats/99999999-2222-3333-4444-555555555555.json");
+        Stats *s = m_core->stats();
+        s->count(id);
+        QTRY_VERIFY(!s->counting());
+        QVariantMap c = s->counted();
+        QCOMPARE(c["worlds"].toInt(), 2);
+        QCOMPARE(c["time"].toInt(), 3660);
+        QCOMPARE(c["distance"].toInt(), 2001);
+        QCOMPARE(c["deaths"].toInt(), 3);
+        QCOMPARE(c["mined"].toInt(), 53);
+        const QVariantMap lists = c["lists"].toMap();
+        QCOMPARE(lists["mined"].toList().at(0).toMap()["count"].toInt(), 50); // both versions' stone
+        QCOMPARE(lists["mined"].toList().at(1).toMap()["name"].toString(), QString("Deepslate diamond ore"));
+        QCOMPARE(lists["killed"].toList().at(1).toMap()["name"].toString(), QString("Cave spider"));
+        QCOMPARE(lists["moved"].toList().at(0).toMap()["name"].toString(), QString("On foot"));
+        QCOMPARE(s->worldsOf(id).size(), 2);
+        QCOMPARE(s->worldsOf(id).at(0).toMap()["text"].toString(), QString("Brand new"));
+        s->count(id, "old");
+        QTRY_VERIFY(!s->counting());
+        QCOMPARE(s->counted()["mined"].toInt(), 10);
+    }
+    void schematics()
+    {
+        const auto litematic = [](const QByteArray &author, bool picture, bool regionsFirst) {
+            NbtOut o;
+            o.head(10, "");
+            const auto regions = [&o] { o.head(10, "Regions"); o.head(10, "Main"); o.head(12, "BlockStates"); o.n(3, 4); for (int i = 0; i < 3; ++i) o.n(i, 8);
+                o.head(9, "BlockStatePalette"); o.n(10, 1); o.n(1, 4); o.text("Name", "minecraft:air"); o.n(0, 1); o.n(0, 1); o.n(0, 1); };
+            if (regionsFirst) regions();
+            o.number("MinecraftDataVersion", 4000, 3);
+            o.head(10, "Metadata");
+            o.text("Name", "Iron farm"); o.text("Author", author);
+            o.number("TotalBlocks", 1234, 3);
+            o.head(10, "EnclosingSize"); o.number("x", 16, 3); o.number("y", 20, 3); o.number("z", 5, 3); o.n(0, 1);
+            if (picture) { o.head(11, "PreviewImageData"); o.n(64, 4); for (int i = 0; i < 64; ++i) o.n(i == 9 ? 0xffff0000 : 0xff00ff00, 4); }
+            o.n(0, 1);
+            if (!regionsFirst) regions();
+            o.n(0, 1);
+            return gz(o.d);
+        };
+        const QString a = m_core->instances()->create("Builds", "26.3", "release", 0, "red", "fabric", "0.20.1"), b = m_core->instances()->create("Other builds", "26.3", "release", 0, "red");
+        const QString from = m_core->instances()->find(a)->gameDir() + "/schematics/", to = m_core->instances()->find(b)->gameDir() + "/schematics/";
+        Util::writeFile(from + "Iron farm.litematic", litematic("Kaivaja", true, true));
+        Util::writeFile(from + "farms/wool.litematic", litematic("x", false, false));
+        NbtOut sch; sch.head(10, "Schematic"); sch.number("Width", 0, 1); sch.head(2, "Width"); sch.n(40000, 2); sch.head(2, "Height"); sch.n(3, 2); sch.head(2, "Length"); sch.n(4, 2); sch.head(7, "Blocks"); sch.n(2, 4); sch.n(0, 2); sch.n(0, 1);
+        Util::writeFile(from + "castle.schematic", gz(sch.d));
+        NbtOut cr; cr.head(10, ""); cr.head(9, "size"); cr.n(3, 1); cr.n(3, 4); for (int n : { 7, 8, 9 }) cr.n(n, 4); cr.head(9, "blocks"); cr.n(10, 1); cr.n(1, 4); cr.head(9, "pos"); cr.n(3, 1); cr.n(1, 4); cr.n(5, 4); cr.n(0, 1); cr.n(0, 1);
+        Util::writeFile(from + "train.nbt", gz(cr.d));
+        Util::writeFile(from + "broken.schem", "not a schematic");
+        Util::writeFile(from + "readme.txt", "x");
+        Schematics *s = m_core->schematics();
+        s->setInstance(a);
+        QTRY_COMPARE(s->count(), 5);
+        const auto get = [s](const QString &file, int role) { for (int r = 0; r < s->rowCount(); ++r) if (s->data(s->index(r), Qt::UserRole).toString() == file) return s->data(s->index(r), Qt::UserRole + role); return QVariant(); };
+        QCOMPARE(get("Iron farm.litematic", 5).toString(), QString("16 × 20 × 5"));
+        QCOMPARE(get("Iron farm.litematic", 6).toInt(), 1234);
+        QCOMPARE(get("Iron farm.litematic", 3).toString(), QString("Kaivaja"));
+        const QImage img = QImage::fromData(QByteArray::fromBase64(get("Iron farm.litematic", 4).toString().section(u',', 1).toLatin1()));
+        QCOMPARE(img.size(), QSize(8, 8));
+        QCOMPARE(img.pixelColor(1, 1), QColor(255, 0, 0));
+        QCOMPARE(get("farms/wool.litematic", 2).toString(), QString("farms"));
+        QCOMPARE(get("farms/wool.litematic", 5).toString(), QString("16 × 20 × 5"));
+        QCOMPARE(get("castle.schematic", 5).toString(), QString("40000 × 3 × 4"));
+        QCOMPARE(get("train.nbt", 5).toString(), QString("7 × 8 × 9"));
+        QCOMPARE(get("broken.schem", 5).toString(), QString());
+        QVERIFY(!s->usable());
+        Util::writeFile(m_core->instances()->find(a)->gameDir() + "/mods/l.jar", jar("litematica"));
+        s->refresh();
+        QTRY_VERIFY(s->usable());
+
+        QSignalSpy msg(m_core, &Core::message);
+        s->copyTo("farms/wool.litematic", { b, a });
+        s->copyTo("farms/wool.litematic", { b }); // the same one: still once
+        QCOMPARE(tree(to), QStringList("farms/wool.litematic"));
+        Util::writeFile(to + "castle.schematic", "another");
+        s->copyTo("castle.schematic", { b });
+        QCOMPARE(tree(to), QStringList({ "castle (2).schematic", "castle.schematic", "farms/wool.litematic" }));
+        s->rename("train.nbt", "Night train");
+        QTRY_VERIFY(get("Night train.nbt", 7).isValid());
+        msg.clear();
+        s->rename("Night train.nbt", "../out");
+        s->rename("Night train.nbt", "castle"); // another ending, so it's free
+        QCOMPARE(msg.size(), 1);
+        QVERIFY(QFileInfo::exists(from + "castle.nbt") && !QFileInfo::exists(from + "../out.nbt"));
+        const QString own = m_dir.path() + "/mine.litematic";
+        Util::writeFile(own, litematic("me", false, true));
+        msg.clear();
+        s->add({ QUrl::fromLocalFile(own), QUrl::fromLocalFile(m_dir.path() + "/x.txt") });
+        QCOMPARE(msg.size(), 1);
+        QTRY_VERIFY(get("mine.litematic", 7).isValid());
+        s->trash("../../instance.json");
+        QVERIFY(QFileInfo::exists(from + "../../instance.json"));
+    }
     void huntLogic()
     {
         // Plays the person: says whether the problem is there, and counts the starts.

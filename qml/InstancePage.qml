@@ -5,12 +5,13 @@ import Louhos
 Item {
     id: root
     property string instanceId
-    property string tab: "mod" // mod, resourcepack, shader, datapack (from worlds), worlds, servers, shots, log, settings
+    property string tab: "mod" // mod, resourcepack, shader, datapack (from worlds), worlds, servers, schematics, shots, log, settings
     readonly property bool mods: tab === "mod" && !!game.loader
     property string worldName // whose data packs are shown
     readonly property bool contentTab: ["mod", "resourcepack", "shader", "datapack"].includes(tab)
     // contentTab may not have caught up yet when this runs
     onTabChanged: if (["mod", "resourcepack", "shader", "datapack"].includes(tab)) Core.content.kind = tab
+                  else if (tab === "schematics" && instanceId) { if (Core.schematics.instance === instanceId) Core.schematics.refresh(); else Core.schematics.instance = instanceId }
     property bool browsing: false
     property var game: ({})
     signal back
@@ -25,7 +26,7 @@ Item {
 
     // Keeps showing the last one while fading out.
     function load() { if (instanceId) { const g = Core.instances.get(instanceId); if (g.instanceId) game = g } }
-    onInstanceIdChanged: { load(); browsing = false; if (instanceId && tab === "datapack") tab = "worlds"; if (instanceId) { Core.content.instance = instanceId; Core.worlds.instance = instanceId; Core.shots.instance = instanceId; Core.modSets.instance = instanceId; Core.hunt.instance = instanceId; findings = Core.crash(instanceId) } }
+    onInstanceIdChanged: { load(); browsing = false; if (instanceId && tab === "datapack") tab = "worlds"; if (instanceId) { Core.content.instance = instanceId; Core.worlds.instance = instanceId; Core.shots.instance = instanceId; Core.modSets.instance = instanceId; Core.hunt.instance = instanceId; if (tab === "schematics") Core.schematics.instance = instanceId; findings = Core.crash(instanceId) } }
     Connections { target: Core.instances; function onInstanceChanged(id) { if (id === root.instanceId) root.load() } }
     readonly property string state_: game.state_ || "idle"
     readonly property bool idle: state_ === "idle"
@@ -83,8 +84,9 @@ Item {
         Segmented {
             anchors.verticalCenter: parent.verticalCenter
             compact: bar.width < 950
+            pad: 25
             options: [{ value: "mod", text: qsTr("Mods"), icon: Icons.puzzle }, { value: "resourcepack", text: qsTr("Resource packs"), icon: Icons.brush }, { value: "shader", text: qsTr("Shaders"), icon: Icons.shader },
-                      { value: "worlds", text: qsTr("Worlds"), icon: Icons.world }, { value: "servers", text: qsTr("Servers"), icon: Icons.server }, { value: "shots", text: qsTr("Screenshots"), icon: Icons.image }, { value: "log", text: qsTr("Log"), icon: Icons.logText }, { value: "settings", text: qsTr("Settings"), icon: Icons.settings }]
+                      { value: "worlds", text: qsTr("Worlds"), icon: Icons.world }, { value: "servers", text: qsTr("Servers"), icon: Icons.server }, { value: "schematics", text: qsTr("Schematics"), icon: Icons.blueprint }, { value: "shots", text: qsTr("Screenshots"), icon: Icons.image }, { value: "log", text: qsTr("Log"), icon: Icons.logText }, { value: "settings", text: qsTr("Settings"), icon: Icons.settings }]
             value: root.tab === "datapack" ? "worlds" : root.tab
             onPicked: v => root.tab = v
         }
@@ -93,7 +95,7 @@ Item {
             anchors.verticalCenter: parent.verticalCenter
             IconButton { visible: root.contentTab && root.tab !== "datapack"; enabled: root.free; icon: Icons.undo; tip: qsTr("Undo changes"); onClicked: historyDialog.start(root.game) }
             IconButton { visible: root.tab === "servers"; icon: Icons.refresh; tip: qsTr("Ask again"); onClicked: Core.servers.look() }
-            IconButton { icon: Icons.folder; tip: qsTr("Open its folder"); onClicked: root.contentTab ? Core.content.openFolder() : root.tab === "worlds" ? Core.worlds.openFolder() : root.tab === "shots" ? Core.shots.openFolder() : Core.instances.openFolder(root.instanceId) }
+            IconButton { icon: Icons.folder; tip: qsTr("Open its folder"); onClicked: root.contentTab ? Core.content.openFolder() : root.tab === "worlds" ? Core.worlds.openFolder() : root.tab === "schematics" ? Core.schematics.openFolder() : root.tab === "shots" ? Core.shots.openFolder() : Core.instances.openFolder(root.instanceId) }
             IconButton { visible: root.mods; enabled: root.free; icon: Icons.speed; tip: qsTr("Add performance mods"); onClicked: Core.modrinth.addPerformance(root.instanceId) }
             IconButton { id: more; icon: Icons.more; tip: extras.opened ? "" : qsTr("More"); onClicked: extras.opened ? extras.close() : extras.at(more, more.width - extras.width, more.height + 4) }
         }
@@ -144,6 +146,13 @@ Item {
         visible: root.tab === "servers"
         anchors { left: tile.left; right: play.right; top: bar.bottom; topMargin: 12; bottom: parent.bottom }
         game: root.game
+    }
+    SchematicsTab {
+        visible: root.tab === "schematics"
+        anchors { left: tile.left; right: play.right; top: bar.bottom; topMargin: 12; bottom: parent.bottom }
+        game: root.game
+        onLitematicaWanted: { root.browsing = true; browse.find("mod", "Litematica") }
+        onAskName: (t, w, n, a, f) => root.askName(t, w, n, a, f)
     }
     ShotsTab {
         instanceId: root.instanceId
