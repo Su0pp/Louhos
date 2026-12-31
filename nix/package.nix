@@ -14,6 +14,7 @@
   alsa-lib,
   flite,
   gamemode,
+  hwdata,
   libdecor,
   libGL,
   libjack2,
@@ -82,6 +83,7 @@ let
   env = {
     LOUHOS_JAVA_PATHS = lib.makeSearchPath "bin/java" jdks;
     LOUHOS_LIBRARY_PATH = "${addDriverRunpath.driverLink}/lib:${lib.makeLibraryPath libraries}";
+    LOUHOS_PCI_IDS = "${hwdata}/share/hwdata/pci.ids";
     LOUHOS_FONTS = "${iconFont}/JetBrainsMonoNerdFont-Regular.ttf:${iconFont}/JetBrainsMonoNerdFont-Medium.ttf";
   };
 in
@@ -135,6 +137,9 @@ stdenv.mkDerivation {
     "LOUHOS_LIBRARY_PATH"
     env.LOUHOS_LIBRARY_PATH
     "--set"
+    "LOUHOS_PCI_IDS"
+    env.LOUHOS_PCI_IDS
+    "--set"
     "LOUHOS_FONTS"
     env.LOUHOS_FONTS
     "--suffix"
@@ -146,7 +151,7 @@ stdenv.mkDerivation {
   # Better now than while playing
   doInstallCheck = true;
   installCheckPhase = ''
-    for f in ${lib.replaceStrings [ ":" ] [ " " ] "${env.LOUHOS_JAVA_PATHS}:${env.LOUHOS_FONTS}"}; do
+    for f in ${lib.replaceStrings [ ":" ] [ " " ] "${env.LOUHOS_JAVA_PATHS}:${env.LOUHOS_FONTS}:${env.LOUHOS_PCI_IDS}"}; do
       test -e "$f" || { echo "$f is missing"; exit 1; }
     done
     $out/bin/louhos --version

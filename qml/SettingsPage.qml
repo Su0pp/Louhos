@@ -40,6 +40,24 @@ Item {
                 }
             }
             SettingRow {
+                readonly property bool there: Core.installed("gamemoderun")
+                title: "GameMode"
+                detail: there ? qsTr("Asks the system for full speed while Minecraft runs") : qsTr("Asks the system for full speed while Minecraft runs. Install GameMode first (the package is called gamemode).")
+                Switch_ { enabled: parent.parent.there || on; opacity: enabled ? 1 : 0.4; on: Core.gameMode; Accessible.name: "GameMode"; onToggled: Core.gameMode = !Core.gameMode }
+            }
+            SettingRow {
+                readonly property bool there: Core.installed("mangohud")
+                title: "MangoHud"
+                detail: there ? qsTr("Shows frames per second and more over the game") : qsTr("Shows frames per second and more over the game. Install MangoHud first (the package is called mangohud).")
+                Switch_ { enabled: parent.parent.there || on; opacity: enabled ? 1 : 0.4; on: Core.mangoHud; Accessible.name: "MangoHud"; onToggled: Core.mangoHud = !Core.mangoHud }
+            }
+            SettingRow {
+                visible: Core.cards.length > 1 || Core.gpu !== "auto"
+                title: qsTr("Graphics card")
+                detail: Core.gpu === "auto" ? qsTr("The system decides, usually for the one your screen is on.") : ""
+                CardChooser { value: Core.gpu; onSaved: v => Core.gpu = v }
+            }
+            SettingRow {
                 title: qsTr("Show it on Discord")
                 detail: qsTr("Your version or modpack, and how long you've been playing")
                 Switch_ { on: Core.discordOn; Accessible.name: qsTr("Show it on Discord"); onToggled: Core.discordOn = !Core.discordOn }

@@ -1,5 +1,6 @@
 #include "core.h"
 #include "java.h"
+#include "speed.h"
 #include "crash.h"
 #include "shared.h"
 
@@ -11,7 +12,9 @@
 #include <QNetworkReply>
 #include <QQmlEngine>
 #include <QTimer>
+#include <algorithm>
 #include <csignal>
+#include <tuple>
 #include <unistd.h>
 
 // Louhos' own app registration with Microsoft. Not a secret: desktop apps don't have one.
@@ -20,7 +23,7 @@ static const char ClientId[] = "70fbfa01-6e08-4e09-bda1-87feab3d8a0e";
 Core *Core::self = nullptr;
 
 Core::Core(QObject *parent)
-    : QObject(parent), m_versions(&m_net), m_loaders(&m_net), m_history(&m_instances), m_modCheck(&m_net, &m_instances), m_modVersions(&m_net, &m_instances), m_packExport(&m_net, &m_instances), m_modSets(&m_instances), m_storage(&m_instances),
+    : QObject(parent), m_versions(&m_net), m_loaders(&m_net), m_history(&m_instances), m_modCheck(&m_net, &m_instances), m_modVersions(&m_net, &m_instances), m_packExport(&m_net, &m_instances), m_modSets(&m_instances), m_hunt(&m_instances), m_storage(&m_instances),
       m_content(&m_net, &m_instances), m_modrinth(&m_net, &m_instances, &m_content), m_worlds(&m_instances), m_packs(&m_net, &m_instances, &m_loaders, &m_versions, &m_worlds),
       m_accounts(&m_net, qEnvironmentVariable("LOUHOS_CLIENT_ID", QString::fromLatin1(ClientId))),
       m_servers(&m_instances), m_skins(&m_net, &m_accounts)
@@ -39,6 +42,8 @@ Core::Core(QObject *parent)
     connect(&m_packExport, &PackExport::message, this, [this](const QString &t, bool e) { emit message(t, e, {}); });
     connect(&m_modSets, &ModSets::message, this, [this](const QString &t, bool e) { emit message(t, e, {}); });
     connect(&m_modSets, &ModSets::switched, this, [this](const QString &id) { if (id == m_content.instance()) m_content.refresh(); });
+    connect(&m_hunt, &ModHunt::message, this, [this](const QString &t, bool e) { emit message(t, e, {}); });
+    connect(&m_hunt, &ModHunt::switched, this, [this](const QString &id) { if (id == m_content.instance()) m_content.refresh(); });
     connect(&m_storage, &Storage::message, this, [this](const QString &t, bool e) { emit message(t, e, {}); });
     connect(&m_worlds, &Worlds::jobsChanged, this, &Core::runningChanged);
     m_packs.fetchPictures();
@@ -237,6 +242,7 @@ void Core::repair(const QString &id) { prepare(id, true); }
 void Core::change(const QString &id, const QVariantMap &values, bool backup, bool bring)
 {
     const QString version = values.value(QStringLiteral("version")).toString(), loader = values.value(QStringLiteral("loader")).toString();
+    if (ModHunt::running(id)) return;
     bring = bring && m_modCheck.about(id, version, loader);
     auto go = [this, id, values, version, targets = bring ? m_modCheck.targets() : QHash<QString, QString>(), off = bring ? m_modCheck.missingFiles() : QStringList()] {
         const Instance *i = m_instances.find(id);
@@ -248,6 +254,21 @@ void Core::change(const QString &id, const QVariantMap &values, bool backup, boo
     if (!backup) { go(); return; }
     m_worlds.backupAll(id, QString(version).replace(u'/', u'-'), [go](bool ok) { if (ok) go(); });
 }
+
+void Core::startHunt(const QString &id, bool backup)
+{
+    if (!backup) { m_hunt.start(id); return; }
+    m_worlds.backupAll(id, tr("before looking for a mod"), [this, id](bool ok) { if (ok) m_hunt.start(id); });
+}
+
+QVariantList Core::cards() const
+{
+    static const QVector<Speed::Card> all = Speed::cards();
+    QVariantList out;
+    for (const Speed::Card &c : all) out << QVariantMap{ { "slot", c.slot }, { "name", c.name } };
+    return out;
+}
+bool Core::installed(const QString &program) const { return Speed::installed(program); }
 
 QVariantMap Core::defaultWindow() const
 {
@@ -399,6 +420,9 @@ void Core::spawn(const QString &id, const Installed &in, const Accounts::Session
     l.world = m_runs.value(id).world;
     l.server = m_runs.value(id).server;
     l.quickPlayLog = QStringLiteral("quickPlay/log.json"); // in the game's folder
+    const auto wanted = [](const QString &own, bool usual) { return own.isEmpty() ? usual : own == QLatin1String("on"); };
+    const bool fast = wanted(i->gameMode, gameMode()), hud = wanted(i->mangoHud, mangoHud());
+    cmd += Speed::wrap(cmd, fast, hud);
     cmd << in.java;
     cmd += McVersion::arguments(in.version, l);
 
@@ -410,9 +434,19 @@ void Core::spawn(const QString &id, const Installed &in, const Accounts::Session
     if (l.demo) log->note(tr("Not signed in, so this is Minecraft's demo."), QStringLiteral("warn"));
     if (s.offline) log->note(tr("Couldn't reach the sign-in servers, so this is single player only."), QStringLiteral("warn"));
 
+    for (const auto &[on, program, title] : { std::tuple{ fast, "gamemoderun", "GameMode" }, std::tuple{ hud, "mangohud", "MangoHud" } })
+        if (on && !Speed::installed(QLatin1String(program))) log->note(tr("%1 is switched on, but isn't installed.").arg(QLatin1String(title)), QStringLiteral("warn"));
+    QProcessEnvironment around = Java::environment();
+    if (const QString slot = i->gpu.isEmpty() ? gpu() : i->gpu; slot != QLatin1String("auto")) {
+        const QVector<Speed::Card> all = Speed::cards();
+        const auto c = std::find_if(all.cbegin(), all.cend(), [&slot](const Speed::Card &x) { return x.slot == slot; });
+        if (c == all.cend()) log->note(tr("The graphics card picked for this isn't there any more."), QStringLiteral("warn"));
+        else { Speed::use(*c, all, around); log->note(tr("Graphics card: %1").arg(c->name)); }
+    }
+
     QDir().mkpath(l.gameDir);
     auto *p = new QProcess(this);
-    p->setProcessEnvironment(Java::environment());
+    p->setProcessEnvironment(around);
     p->setWorkingDirectory(l.gameDir);
     p->setProcessChannelMode(QProcess::MergedChannels);
     p->setProgram(cmd.takeFirst());
@@ -469,14 +503,16 @@ void Core::ended(const QString &id, int code, bool crashed)
     m_instances.setState(id, QStringLiteral("idle"));
     const Instance *i = m_instances.find(id);
     if (i && !i->share.isEmpty()) Shared::keep(id, i->version, Shared::parts(i->share), r.started);
-    if ((code != 0 || crashed) && !r.stopping && i) {
+    const bool broke = (code != 0 || crashed) && !r.stopping;
+    if (broke && i) {
         l->note(crashed ? tr("Minecraft was cut off (signal %1).").arg(code) : tr("Minecraft stopped with code %1.").arg(code), QStringLiteral("error"));
         explain(id, r.started);
-        emit message(tr("%1 stopped with an error.").arg(i->name), true, id);
+        if (!i->hunting) emit message(tr("%1 stopped with an error.").arg(i->name), true, id); // else the page asks
     } else {
         l->note(tr("Minecraft closed."));
     }
-    m_worlds.backupPlayed(id, r.started);
+    if (i && i->hunting) { emit openInstance(id); m_hunt.ended(id, broke); }
+    else m_worlds.backupPlayed(id, r.started); // good backups shouldn't make room for worlds with half their mods
     emit runningChanged();
 }
 
@@ -497,6 +533,10 @@ void Core::explain(const QString &id, const QDateTime &since)
     QVariantList out;
     for (const Crash::Finding &f : Crash::explain(text))
         out << QVariantMap{ { "title", f.title }, { "text", f.text }, { "action", f.action.section(u':', 0, 0) }, { "value", f.action.section(u':', 1) } };
+    // Nothing that says for sure what to do
+    const bool sure = std::any_of(out.cbegin(), out.cend(), [](const QVariant &f) { return QStringList({ QStringLiteral("search"), QStringLiteral("memory"), QStringLiteral("java"), QStringLiteral("repair") }).contains(f.toMap().value(QStringLiteral("action")).toString()); });
+    if (!sure && !i->loader.isEmpty() && !i->hunting)
+        out << QVariantMap{ { "title", tr("Find out which mod it is") }, { "text", tr("Louhos can switch off half of the mods at a time until the one behind it is left.") }, { "action", "hunt" }, { "value", QString() } };
     m_crashes.insert(id, out);
     emit crashChanged(id);
 }
@@ -505,7 +545,7 @@ void Core::explain(const QString &id, const QDateTime &since)
 void Core::disableMod(const QString &id, const QString &modId)
 {
     const Instance *i = m_instances.find(id);
-    if (!i) return;
+    if (!i || i->hunting) return;
     const QString dir = i->gameDir() + QStringLiteral("/mods/");
     QStringList names;
     for (const QString &f : QDir(dir).entryList({ QStringLiteral("*.jar") }, QDir::Files)) {

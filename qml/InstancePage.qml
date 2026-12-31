@@ -25,10 +25,13 @@ Item {
 
     // Keeps showing the last one while fading out.
     function load() { if (instanceId) { const g = Core.instances.get(instanceId); if (g.instanceId) game = g } }
-    onInstanceIdChanged: { load(); browsing = false; if (instanceId && tab === "datapack") tab = "worlds"; if (instanceId) { Core.content.instance = instanceId; Core.worlds.instance = instanceId; Core.shots.instance = instanceId; Core.modSets.instance = instanceId; findings = Core.crash(instanceId) } }
+    onInstanceIdChanged: { load(); browsing = false; if (instanceId && tab === "datapack") tab = "worlds"; if (instanceId) { Core.content.instance = instanceId; Core.worlds.instance = instanceId; Core.shots.instance = instanceId; Core.modSets.instance = instanceId; Core.hunt.instance = instanceId; findings = Core.crash(instanceId) } }
     Connections { target: Core.instances; function onInstanceChanged(id) { if (id === root.instanceId) root.load() } }
     readonly property string state_: game.state_ || "idle"
     readonly property bool idle: state_ === "idle"
+    readonly property bool hunting: !!game.hunting || (Core.hunt.reading && Core.hunt.instance === instanceId)
+    readonly property bool free: idle && !hunting // to change its mods
+    Connections { target: Core.hunt; function onFinished(id) { if (id === root.instanceId) { root.browsing = false; root.tab = "mod" } } }
 
     BrowsePage {
         id: browse
@@ -88,19 +91,20 @@ Item {
         Row {
             anchors.right: parent.right
             anchors.verticalCenter: parent.verticalCenter
-            IconButton { visible: root.contentTab && root.tab !== "datapack"; enabled: root.idle; icon: Icons.undo; tip: qsTr("Undo changes"); onClicked: historyDialog.start(root.game) }
+            IconButton { visible: root.contentTab && root.tab !== "datapack"; enabled: root.free; icon: Icons.undo; tip: qsTr("Undo changes"); onClicked: historyDialog.start(root.game) }
             IconButton { visible: root.tab === "servers"; icon: Icons.refresh; tip: qsTr("Ask again"); onClicked: Core.servers.look() }
             IconButton { icon: Icons.folder; tip: qsTr("Open its folder"); onClicked: root.contentTab ? Core.content.openFolder() : root.tab === "worlds" ? Core.worlds.openFolder() : root.tab === "shots" ? Core.shots.openFolder() : Core.instances.openFolder(root.instanceId) }
-            IconButton { visible: root.mods; enabled: root.idle; icon: Icons.speed; tip: qsTr("Add performance mods"); onClicked: Core.modrinth.addPerformance(root.instanceId) }
+            IconButton { visible: root.mods; enabled: root.free; icon: Icons.speed; tip: qsTr("Add performance mods"); onClicked: Core.modrinth.addPerformance(root.instanceId) }
             IconButton { id: more; icon: Icons.more; tip: extras.opened ? "" : qsTr("More"); onClicked: extras.opened ? extras.close() : extras.at(more, more.width - extras.width, more.height + 4) }
         }
         PopMenu {
             id: extras
             parent: Overlay.overlay
             closePolicy: Popup.CloseOnEscape | Popup.CloseOnPressOutside
-            rows: [{ text: qsTr("Make a copy"), icon: Icons.copy, value: "copy", off: !root.idle }, { text: qsTr("Export as a modpack"), icon: Icons.export_, value: "export" },
-                   { text: qsTr("Check and repair files"), icon: Icons.repair, value: "repair", off: !root.idle }, { line: true }, { text: qsTr("Move to Trash"), icon: Icons.trash, value: "trash", danger: true, off: !root.idle }]
-            onPicked: v => { if (v === "copy") root.copyWanted(root.instanceId); else if (v === "export") root.exportWanted(root.instanceId); else if (v === "repair") Core.repair(root.instanceId); else root.deleteWanted(root.instanceId) }
+            rows: [{ text: qsTr("Make a copy"), icon: Icons.copy, value: "copy", off: !root.free }, { text: qsTr("Export as a modpack"), icon: Icons.export_, value: "export", off: root.hunting },
+                   { text: qsTr("Check and repair files"), icon: Icons.repair, value: "repair", off: !root.idle },
+                   { text: qsTr("Find the broken mod"), icon: Icons.search, value: "hunt", off: !root.free || !root.game.loader }, { line: true }, { text: qsTr("Move to Trash"), icon: Icons.trash, value: "trash", danger: true, off: !root.idle }]
+            onPicked: v => { if (v === "copy") root.copyWanted(root.instanceId); else if (v === "export") root.exportWanted(root.instanceId); else if (v === "repair") Core.repair(root.instanceId); else if (v === "hunt") huntDialog.start(root.instanceId); else root.deleteWanted(root.instanceId) }
         }
     }
 
@@ -112,8 +116,16 @@ Item {
         IconButton { id: toWorlds; anchors.verticalCenter: parent.verticalCenter; icon: Icons.back; tip: qsTr("Worlds"); onClicked: root.tab = "worlds" }
         Label { anchors { left: toWorlds.right; leftMargin: 6; right: parent.right; verticalCenter: parent.verticalCenter } elide: Text.ElideRight; text: qsTr("Data packs of %1").arg(root.worldName); font.pixelSize: Theme.textLg; font.weight: Font.Medium }
     }
+    HuntPanel {
+        visible: root.tab === "mod" && root.hunting
+        anchors { left: tile.left; right: play.right; top: bar.bottom; topMargin: 12; bottom: parent.bottom; bottomMargin: 24 }
+        game: root.game
+        onVersionsWanted: m => content.versions(m)
+        onLogWanted: root.tab = "log"
+    }
     ContentTab {
-        visible: root.contentTab
+        id: content
+        visible: root.contentTab && !(root.tab === "mod" && root.hunting)
         anchors { left: tile.left; right: play.right; top: worldBar.bottom; topMargin: 12; bottom: parent.bottom }
         game: root.game
         onBrowse: kind => { root.browsing = true; browse.start(kind) }
@@ -149,6 +161,8 @@ Item {
         game: root.game
         onSearch: what => { root.browsing = true; browse.find("mod", what) }
         onSettingsWanted: root.tab = "settings"
+        onHuntWanted: huntDialog.start(root.instanceId)
+        hunting: root.hunting
     }
     LogPanel {
         visible: root.tab === "log"
@@ -181,13 +195,13 @@ Item {
             SettingRow {
                 title: qsTr("Version and mod loader")
                 detail: qsTr("Mods made for another version may not work.")
-                M3Button { enabled: root.idle; style: "tonal"; icon: Icons.pencil; text: (root.game.version || "") + (root.game.loader ? ", " + Core.loaders.title(root.game.loader) : ""); onClicked: versionDialog.start() }
+                M3Button { enabled: root.free; style: "tonal"; icon: Icons.pencil; text: (root.game.version || "") + (root.game.loader ? ", " + Core.loaders.title(root.game.loader) : ""); onClicked: versionDialog.start() }
             }
             SettingRow {
                 visible: !!root.game.pack
                 title: qsTr("Modpack version")
                 detail: qsTr("From Modrinth")
-                M3Button { enabled: root.idle; style: "tonal"; icon: Icons.box; text: qsTr("Change"); onClicked: root.packWanted(root.game) }
+                M3Button { enabled: root.free; style: "tonal"; icon: Icons.box; text: qsTr("Change"); onClicked: root.packWanted(root.game) }
             }
             SettingRow {
                 title: qsTr("Look")
@@ -223,6 +237,29 @@ Item {
                     onSaved: v => Core.instances.update(root.game.instanceId, { window: v.mode, width: v.width, height: v.height })
                 }
             }
+            component Choice: Segmented {
+                property string key
+                options: [{ value: "", text: qsTr("As in Settings") }, { value: "on", text: qsTr("On") }, { value: "off", text: qsTr("Off") }]
+                value: root.game[key] || ""
+                onPicked: v => form.set(key, v)
+            }
+            SettingRow {
+                visible: Core.installed("gamemoderun") || !!root.game.gameMode
+                title: "GameMode"
+                detail: root.game.gameMode ? "" : Core.gameMode ? qsTr("On in Settings") : qsTr("Off in Settings")
+                Choice { key: "gameMode" }
+            }
+            SettingRow {
+                visible: Core.installed("mangohud") || !!root.game.mangoHud
+                title: "MangoHud"
+                detail: root.game.mangoHud ? "" : Core.mangoHud ? qsTr("On in Settings") : qsTr("Off in Settings")
+                Choice { key: "mangoHud" }
+            }
+            SettingRow {
+                visible: Core.cards.length > 1 || !["", "auto"].includes(root.game.gpu || "")
+                title: qsTr("Graphics card")
+                CardChooser { inherits: true; value: root.game.gpu || ""; onSaved: v => form.set("gpu", v) }
+            }
             SettingRow {
                 title: qsTr("Java arguments")
                 SettingField { width: 340; mono: true; value: root.game.javaArgs || ""; placeholderText: "-XX:+UseZGC"; onSaved: t => form.set("javaArgs", t) }
@@ -230,7 +267,7 @@ Item {
             SettingRow {
                 title: qsTr("Wrapper command")
                 detail: qsTr("Runs Minecraft through another program.")
-                SettingField { width: 340; mono: true; value: root.game.wrapper || ""; placeholderText: "gamemoderun"; onSaved: t => form.set("wrapper", t) }
+                SettingField { width: 340; mono: true; value: root.game.wrapper || ""; placeholderText: "gamescope -f --"; onSaved: t => form.set("wrapper", t) }
             }
             SettingRow {
                 last: true
@@ -323,6 +360,7 @@ Item {
         }
     }
     HistoryDialog { id: historyDialog }
+    HuntDialog { id: huntDialog }
     ShareLogDialog { id: shareDialog }
     ShotViewer { id: viewer }
     Dialog_ {

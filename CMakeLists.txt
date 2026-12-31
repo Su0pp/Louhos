@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.21)
-project(louhos VERSION 0.12.1 LANGUAGES CXX)
+project(louhos VERSION 0.13.0 LANGUAGES CXX)
 
 if(NOT CMAKE_BUILD_TYPE AND NOT CMAKE_CONFIGURATION_TYPES)
     set(CMAKE_BUILD_TYPE Release CACHE STRING "" FORCE)
@@ -19,7 +19,7 @@ endif()
 
 set(QML_NAMES Main Theme Icons Format Label Tile Field Segmented Dialog_ LookPicker PlayButton ProgressLine
     Snackbar IconButton M3Button ScrollBarM3 TipM3 WheelScroller SettingRow SettingField Switch_ ProjectIcon LoaderPicker ContentTab BrowsePage PackDialog ImportPage FabMenu MemoryField WorldsTab ShotsTab ShotViewer CrashCard AddButton RoundedImage AccountMenu Head PopMenu AskName CopyDialog ShareChooser SetsButton StoragePage InstanceCard WindowChooser HistoryDialog LogPanel ServersTab SkinsPage Changelog VersionRows VersionsDialog UpdatesDialog ShareLogDialog ExportDialog VersionPicker NewInstanceDialog
-    LibraryPage InstancePage AccountsPage SettingsPage)
+    LibraryPage HuntDialog HuntPanel CardChooser InstancePage AccountsPage SettingsPage)
 foreach(n IN LISTS QML_NAMES)
     list(APPEND QML_PATHS qml/${n}.qml)
     set_source_files_properties(qml/${n}.qml PROPERTIES QT_RESOURCE_ALIAS ${n}.qml)
@@ -55,7 +55,7 @@ qt_add_qml_module(louhos
         src/shared.h src/shared.cpp src/modsets.h src/modsets.cpp src/storage.h src/storage.cpp
         src/discord.h src/discord.cpp src/packexport.h src/packexport.cpp src/servers.h src/servers.cpp src/skins.h src/skins.cpp src/skinview.h src/skinview.cpp
         src/modversions.h src/modversions.cpp src/contentview.h
-        src/logview.h src/java.h src/java.cpp
+        src/logview.h src/java.h src/java.cpp src/speed.h src/speed.cpp src/modhunt.h src/modhunt.cpp
         src/core.h src/core.cpp
     QML_FILES ${QML_PATHS}
 )

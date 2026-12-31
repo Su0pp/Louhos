@@ -20,7 +20,10 @@ struct Instance {
     QString group;       // in the library
     QString share;       // game settings in common with others: controls,video,servers
     QString javaPath, javaArgs, wrapper;
+    QString gameMode, mangoHud; // on, off; empty: as in Settings
+    QString gpu;                // auto, or a card's slot; empty: as in Settings
     // Not saved
+    bool hunting = false; // looking for the mod that breaks it, see ModHunt
     QString state = QStringLiteral("idle"); // idle, preparing, running
     double progress = -1;
     QString status;
@@ -62,6 +65,7 @@ public:
     Q_INVOKABLE void openFolder(const QString &id);
 
     void setState(const QString &id, const QString &state, double progress = -1, const QString &status = {});
+    void setHunting(const QString &id, bool on);
     void started(const QString &id);
     void addPlaytime(const QString &id, qint64 seconds);
     static QString slug(const QString &name);

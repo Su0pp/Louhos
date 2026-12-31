@@ -623,6 +623,10 @@ static bool prism(const QString &dir, Packs::Found &out)
     if (on("OverrideMemory")) i.memoryMb = cfg.value(QStringLiteral("MaxMemAlloc")).toInt();
     if (on("OverrideJavaArgs")) i.javaArgs = cfg.value(QStringLiteral("JvmArgs"));
     if (on("OverrideCommands")) i.wrapper = cfg.value(QStringLiteral("WrapperCommand"));
+    if (on("OverridePerformance")) {
+        i.gameMode = on("EnableFeralGamemode") ? QStringLiteral("on") : QStringLiteral("off");
+        i.mangoHud = on("EnableMangoHud") ? QStringLiteral("on") : QStringLiteral("off");
+    }
     if (on("OverrideWindow")) { i.width = cfg.value(QStringLiteral("MinecraftWinWidth")).toInt(); i.height = cfg.value(QStringLiteral("MinecraftWinHeight")).toInt(); }
     i.playSeconds = cfg.value(QStringLiteral("totalTimePlayed")).toLongLong();
     if (on("ManagedPack") && cfg.value(QStringLiteral("ManagedPackType")) == QLatin1String("modrinth")) {

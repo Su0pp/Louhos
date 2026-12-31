@@ -1,6 +1,7 @@
 #include "modsets.h"
 #include "content.h"
 #include "instances.h"
+#include "modhunt.h"
 #include "util.h"
 
 #include <QDir>
@@ -64,7 +65,7 @@ void ModSets::put(const QString &name, const QJsonValue &set, const QString &cur
 void ModSets::create(const QString &in, const QString &other)
 {
     const QString name = in.trimmed();
-    if (name.isEmpty() || !m_store->find(m_instance)) return;
+    if (name.isEmpty() || !m_store->find(m_instance) || ModHunt::running(m_instance)) return;
     if (names().contains(name, Qt::CaseInsensitive)) { emit message(tr("There's already a set called %1.").arg(name), true); return; }
     if (names().isEmpty()) { if (name.compare(other, Qt::CaseInsensitive) != 0) put(other, now(), other); }
     else put(current(), now(), current());
@@ -74,7 +75,7 @@ void ModSets::create(const QString &in, const QString &other)
 void ModSets::use(const QString &name)
 {
     const Instance *i = m_store->find(m_instance);
-    if (!i || name == current() || !names().contains(name)) return;
+    if (!i || name == current() || !names().contains(name) || ModHunt::running(m_instance)) return;
     if (i->state != QLatin1String("idle")) { emit message(tr("Close %1 first.").arg(i->name), true); return; }
     put(current(), now(), current()); // what's been switched since
     const QJsonObject set = m_data.value(QLatin1String("sets")).toObject().value(name).toObject();

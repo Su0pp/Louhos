@@ -97,7 +97,7 @@ Item {
         property var game: ({})
         width: 230
         rows: { const idle = game.state_ === "idle"; return [{ text: qsTr("Play"), icon: Icons.play, value: "play", off: !idle }, { text: qsTr("Open its folder"), icon: Icons.folder, value: "folder" },
-               { text: qsTr("Make a copy"), icon: Icons.copy, value: "copy", off: !idle }, { text: qsTr("Export as a modpack"), icon: Icons.export_, value: "export" }, { text: game.group ? qsTr("Change the group") : qsTr("Put in a group"), icon: Icons.tag, value: "group" }, { line: true },
+               { text: qsTr("Make a copy"), icon: Icons.copy, value: "copy", off: !idle || !!game.hunting }, { text: qsTr("Export as a modpack"), icon: Icons.export_, value: "export", off: !!game.hunting }, { text: game.group ? qsTr("Change the group") : qsTr("Put in a group"), icon: Icons.tag, value: "group" }, { line: true },
                { text: qsTr("Move to Trash"), icon: Icons.trash, value: "trash", danger: true, off: !idle }] }
         onPicked: v => {
             if (v === "play") Core.play(instanceId)

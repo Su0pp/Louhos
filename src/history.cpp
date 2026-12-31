@@ -1,6 +1,7 @@
 #include "history.h"
 #include "content.h"
 #include "instances.h"
+#include "modhunt.h"
 #include "util.h"
 
 #include <QDateTime>
@@ -76,7 +77,7 @@ void History::restore(const QString &entry)
     const Instance *i = m_store->find(m_instance);
     const QString from = Util::safeJoin(root(m_instance), entry);
     const QJsonObject about = from.isEmpty() ? QJsonObject() : Util::readJson(from + QStringLiteral("/about.json"));
-    if (!i || about.isEmpty()) return;
+    if (!i || about.isEmpty() || ModHunt::running(m_instance)) return;
     if (i->state != QLatin1String("idle")) { emit message(tr("Close %1 first.").arg(i->name), true); return; }
     const QString id = m_instance, game = i->gameDir() + u'/';
     // The one gone back to may be the oldest, which the next one would push out.

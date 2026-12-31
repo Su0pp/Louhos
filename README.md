@@ -53,6 +53,11 @@ account that owns Minecraft: Java Edition. Without one, only Minecraft's own dem
 - Screenshots, with a viewer
 - After a crash, what probably went wrong and a button that helps: finding a missing mod, switching off a broken one,
   changing the memory
+- Finding the mod behind a problem: Louhos switches half of the mods off, you say whether the problem is still there, and
+  so on until one is left, or two that don't get along
+- Switches for [GameMode](https://github.com/FeralInteractive/gamemode) and
+  [MangoHud](https://github.com/flightlessmango/MangoHud), and a choice of graphics card if there's more than one, for all
+  instances or each one. GameMode and MangoHud have to be installed
 - Your own picture for an instance, or one of the built-in looks
 - The Java version each Minecraft version asks for, downloaded from Mojang (or from nixpkgs on NixOS)
 - Every downloaded game file checked against its published checksum where there is one, and a repair button that checks them again
@@ -86,7 +91,7 @@ account that owns Minecraft: Java Edition. Without one, only Minecraft's own dem
 - [x] **10. Optimisation:** less work for the processor when opening an instance and while a game runs
 - [x] **11. Your player:** skins, the capes your account owns, and a server list with who's online
 - [x] **12. More say over mods:** picking and keeping versions, reading what changed before updating, search and filters
-- [ ] **13. Trouble and speed:** finding the mod that breaks the game, switches for GameMode, MangoHud and the graphics card
+- [x] **13. Trouble and speed:** finding the mod that breaks the game, switches for GameMode, MangoHud and the graphics card
 - [ ] **14. Looking back:** a page with playtime and Minecraft's own statistics, and a tab for schematics
 
 ## Starting an instance from elsewhere
@@ -186,6 +191,9 @@ nixpkgs, and the libraries, and gives them to the game. `nix-ld` isn't needed. G
 ```nix
 louhos.override { extraLibraries = [ pkgs.libGLU ]; }
 ```
+
+For the GameMode switch, set `programs.gamemode.enable = true;` in your system's configuration. For MangoHud, add
+`pkgs.mangohud` to your packages.
 
 ## Where things are kept
 

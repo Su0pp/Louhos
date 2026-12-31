@@ -4,6 +4,7 @@
 #include "discord.h"
 #include "history.h"
 #include "modcheck.h"
+#include "modhunt.h"
 #include "modversions.h"
 #include "modsets.h"
 #include "gamelog.h"
@@ -44,6 +45,12 @@ class Core : public QObject
     Q_PROPERTY(bool discordOn READ discordOn WRITE setDiscordOn NOTIFY settingsChanged)
     Q_PROPERTY(bool discordServer READ discordServer WRITE setDiscordServer NOTIFY settingsChanged) // also says which server
     Q_PROPERTY(QVariantMap sharedLog READ sharedLog NOTIFY sharedLogChanged) // { busy, url, error }
+    Q_PROPERTY(ModHunt *hunt READ hunt CONSTANT)
+    // For instances that don't say
+    Q_PROPERTY(bool gameMode READ gameMode WRITE setGameMode NOTIFY settingsChanged)
+    Q_PROPERTY(bool mangoHud READ mangoHud WRITE setMangoHud NOTIFY settingsChanged)
+    Q_PROPERTY(QString gpu READ gpu WRITE setGpu NOTIFY settingsChanged) // auto, or a card's slot
+    Q_PROPERTY(QVariantList cards READ cards CONSTANT) // { slot, name }
     Q_PROPERTY(ModSets *modSets READ modSets CONSTANT)
     Q_PROPERTY(Storage *storage READ storage CONSTANT)
     Q_PROPERTY(QString shareNew READ shareNew WRITE setShareNew NOTIFY settingsChanged) // what new instances share
@@ -89,6 +96,17 @@ public:
     Q_INVOKABLE void shareLog(GameLog *log); // puts it on mclo.gs
     Q_INVOKABLE void forgetSharedLog() { m_sharedLog.clear(); emit sharedLogChanged(); }
     Q_INVOKABLE void openUrl(const QString &url) const;
+    ModHunt *hunt() { return &m_hunt; }
+    // Looks for the mod behind a problem, after backing up the worlds if asked to
+    Q_INVOKABLE void startHunt(const QString &id, bool backup);
+    bool gameMode() const { return m_settings.value(QStringLiteral("speed/gameMode")).toBool(); }
+    void setGameMode(bool on) { put(QStringLiteral("speed/gameMode"), on); }
+    bool mangoHud() const { return m_settings.value(QStringLiteral("speed/mangoHud")).toBool(); }
+    void setMangoHud(bool on) { put(QStringLiteral("speed/mangoHud"), on); }
+    QString gpu() const { return m_settings.value(QStringLiteral("speed/gpu"), QStringLiteral("auto")).toString(); }
+    void setGpu(const QString &slot) { put(QStringLiteral("speed/gpu"), slot); }
+    QVariantList cards() const;
+    Q_INVOKABLE bool installed(const QString &program) const;
     ModSets *modSets() { return &m_modSets; }
     Storage *storage() { return &m_storage; }
     QString shareNew() const { return m_settings.value(QStringLiteral("instances/share")).toString(); }
@@ -159,6 +177,7 @@ private:
         QDateTime started;
         QString place = QStringLiteral("menu"); // see Discord::place
     };
+    void put(const QString &key, const QVariant &value) { if (m_settings.value(key) != value) { m_settings.setValue(key, value); emit settingsChanged(); } }
     void tellDiscord();
     void explain(const QString &id, const QDateTime &since);
     void prepare(const QString &id, bool verify, const QString &world = {}, const QString &server = {});
@@ -182,6 +201,7 @@ private:
     QVariantMap m_sharedLog;
     QHash<QString, GameLog *> m_oldLogs;
     ModSets m_modSets;
+    ModHunt m_hunt;
     Storage m_storage;
     Content m_content;
     Modrinth m_modrinth;

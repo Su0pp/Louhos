@@ -8,6 +8,8 @@ Rectangle {
     property var game: ({})
     signal search(string what)
     signal settingsWanted
+    signal huntWanted
+    property bool hunting: false
     visible: findings.length > 0
     height: visible ? Math.min(box.height, 260) + 32 : 0
     radius: Theme.radiusLgx
@@ -42,14 +44,15 @@ Rectangle {
                     }
                     M3Button {
                         id: button
-                        visible: item.act !== ""
+                        visible: item.act !== "" && !(root.hunting && ["disable", "search", "hunt"].includes(item.act))
                         enabled: root.game.state_ === "idle"
                         anchors { right: parent.right; verticalCenter: parent.verticalCenter }
                         style: "tonal"
-                        text: item.act === "search" ? qsTr("Find it") : item.act === "disable" ? qsTr("Switch it off") : item.act === "repair" ? qsTr("Check and repair")
+                        text: item.act === "hunt" ? qsTr("Look for it") : item.act === "search" ? qsTr("Find it") : item.act === "disable" ? qsTr("Switch it off") : item.act === "repair" ? qsTr("Check and repair")
                             : item.act === "java" ? qsTr("Use the right Java") : qsTr("Open settings")
                         onClicked: {
-                            if (item.act === "search") root.search(item.modelData.value)
+                            if (item.act === "hunt") root.huntWanted()
+                            else if (item.act === "search") root.search(item.modelData.value)
                             else if (item.act === "disable") Core.disableMod(root.game.instanceId, item.modelData.value)
                             else if (item.act === "repair") Core.repair(root.game.instanceId)
                             else if (item.act === "java") Core.instances.update(root.game.instanceId, { javaPath: "" })

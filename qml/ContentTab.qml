@@ -59,6 +59,7 @@ Item {
     }
     UpdatesDialog { id: updatesDialog }
     VersionsDialog { id: versionsDialog }
+    function versions(mod) { versionsDialog.start(instanceId, "mod", mod.project, mod.name, mod.versionId, false) }
     ContentView { id: view; words: search.text; Component.onCompleted: of(Core.content) }
     // Another instance or tab starts with everything
     Connections { target: root.content; function onPlaceChanged() { search.text = ""; view.show = "all" } }

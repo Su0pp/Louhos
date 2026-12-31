@@ -18,7 +18,7 @@ static const QString Unfinished = QStringLiteral("/.unfinished");
 QString Instance::picturePath() const { return picture.isEmpty() ? QString() : root() + u'/' + id + u'/' + picture; }
 
 static const char *const Roles[] = { "instanceId", "name", "version", "type", "colour", "iconIndex", "lastPlayed", "playSeconds",
-                                     "memoryMb", "window", "width", "height", "javaPath", "javaArgs", "wrapper", "loader", "loaderVersion", "picture", "pack", "packVersion", "backupKeep", "group", "share", "created", "state_", "progress", "status" };
+                                     "memoryMb", "window", "width", "height", "javaPath", "javaArgs", "wrapper", "loader", "loaderVersion", "picture", "pack", "packVersion", "backupKeep", "group", "share", "created", "state_", "progress", "status", "gameMode", "mangoHud", "gpu", "hunting" };
 
 InstanceStore::InstanceStore(QObject *parent) : QAbstractListModel(parent)
 {
@@ -53,6 +53,10 @@ InstanceStore::InstanceStore(QObject *parent) : QAbstractListModel(parent)
         i.javaPath = s("javaPath");
         i.javaArgs = s("javaArgs");
         i.wrapper = s("wrapper");
+        i.gameMode = s("gameMode");
+        i.mangoHud = s("mangoHud");
+        i.gpu = s("gpu");
+        i.hunting = QFileInfo::exists(root() + u'/' + id + QStringLiteral("/hunt.json"));
         i.pack = s("pack");
         i.backupKeep = o.value(QLatin1String("backupKeep")).toInt();
         i.pictureSet = o.contains(QLatin1String("picture"));
@@ -80,7 +84,8 @@ QVariantMap InstanceStore::map(const Instance &i) const
              { "iconIndex", i.icon }, { "lastPlayed", i.lastPlayed }, { "playSeconds", i.playSeconds }, { "memoryMb", i.memoryMb },
              { "window", i.window }, { "width", i.width }, { "height", i.height }, { "javaPath", i.javaPath }, { "javaArgs", i.javaArgs },
              { "wrapper", i.wrapper }, { "loader", i.loader }, { "loaderVersion", i.loaderVersion },
-             { "picture", i.picturePath() }, { "pack", i.pack }, { "packVersion", i.packVersion }, { "backupKeep", i.backupKeep }, { "group", i.group }, { "share", i.share }, { "created", i.created }, { "state_", i.state }, { "progress", i.progress }, { "status", i.status } };
+             { "picture", i.picturePath() }, { "pack", i.pack }, { "packVersion", i.packVersion }, { "backupKeep", i.backupKeep }, { "group", i.group }, { "share", i.share }, { "created", i.created }, { "state_", i.state }, { "progress", i.progress }, { "status", i.status },
+             { "gameMode", i.gameMode }, { "mangoHud", i.mangoHud }, { "gpu", i.gpu }, { "hunting", i.hunting } };
 }
 
 QVariant InstanceStore::data(const QModelIndex &i, int role) const
@@ -208,7 +213,8 @@ bool InstanceStore::save(const Instance &i)
                             { "playSeconds", i.playSeconds }, { "memoryMb", i.memoryMb }, { "window", i.window }, { "windowWidth", i.width },
                             { "windowHeight", i.height }, { "javaPath", i.javaPath }, { "javaArgs", i.javaArgs }, { "wrapper", i.wrapper },
                             { "loader", i.loader }, { "loaderVersion", i.loaderVersion },
-                            { "pack", i.pack }, { "packVersion", i.packVersion }, { "group", i.group }, { "share", i.share } };
+                            { "pack", i.pack }, { "packVersion", i.packVersion }, { "group", i.group }, { "share", i.share },
+                            { "gameMode", i.gameMode }, { "mangoHud", i.mangoHud }, { "gpu", i.gpu } };
     if (i.pictureSet) o.insert(QStringLiteral("picture"), i.picture);
     o.insert(QStringLiteral("backupKeep"), i.backupKeep);
     for (auto it = mine.begin(); it != mine.end(); ++it) o.insert(it.key(), it.value());
@@ -255,6 +261,9 @@ void InstanceStore::update(const QString &id, const QVariantMap &v)
     text("javaPath", i.javaPath);
     text("javaArgs", i.javaArgs);
     text("wrapper", i.wrapper);
+    text("gameMode", i.gameMode);
+    text("mangoHud", i.mangoHud);
+    text("gpu", i.gpu);
     save(i);
     touch(n);
 }
@@ -325,6 +334,14 @@ void InstanceStore::setState(const QString &id, const QString &state, double pro
     i.state = state;
     i.progress = progress;
     i.status = status;
+    touch(n);
+}
+
+void InstanceStore::setHunting(const QString &id, bool on)
+{
+    const int n = index(id);
+    if (n < 0 || m_list.at(n).hunting == on) return;
+    m_list[n].hunting = on;
     touch(n);
 }
 

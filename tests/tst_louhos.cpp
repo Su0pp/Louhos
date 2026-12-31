@@ -5,6 +5,8 @@
 #include "skinview.h"
 #include "crash.h"
 #include "shared.h"
+#include "modhunt.h"
+#include "speed.h"
 #include "standin.h"
 #include <QBuffer>
 #include <QDirIterator>
@@ -1754,6 +1756,186 @@ private slots:
         s->create("Light", "Standard");
     }
 
+    void huntLogic()
+    {
+        // Plays the person: says whether the problem is there, and counts the starts.
+        const auto hunt = [](const QVector<QVector<int>> &needs, const std::function<bool(const QSet<int> &)> &there, int *starts) {
+            QVector<bool> a;
+            for (;;) {
+                const ModHunt::Now now = ModHunt::work(needs, a);
+                if (!now.verdict.isEmpty() || a.size() > 200) { *starts = int(a.size()); return now; }
+                for (const int i : now.on) for (const int j : needs.at(i)) if (!now.on.contains(j)) qFatal("%d is on without %d", i, j);
+                a << there(now.on);
+            }
+        };
+        int starts = 0;
+        for (const int n : { 1, 2, 3, 7, 40, 100 }) {
+            QVector<QVector<int>> needs(n);
+            for (int i = 3; i < n; ++i) { if (i % 3 == 0) needs[i] << 0; if (i % 5 == 0) needs[i] << i - 1 << 1; }
+            for (int bad = 0; bad < n; ++bad) {
+                const auto r = hunt(needs, [bad](const QSet<int> &on) { return on.contains(bad); }, &starts);
+                QCOMPARE(r.verdict, QString("mods"));
+                QCOMPARE(r.found, QVector<int>{ bad });
+                QVERIFY2(starts <= 9, qPrintable(QString::number(starts))); // 100 mods: 7, and one or two to be sure
+            }
+            if (n < 7) continue;
+            for (int b = 1; b < n; b += 2) for (int c = 0; c < b; c += 3) {
+                const auto r = hunt(needs, [b, c](const QSet<int> &on) { return on.contains(b) && on.contains(c); }, &starts);
+                QCOMPARE(r.verdict, QString("mods"));
+                QVERIFY(r.found.contains(b) && r.found.size() <= 2 && (r.found.contains(c) || needs.at(b).contains(c) || r.found.size() == 1));
+            }
+            QCOMPARE(hunt(needs, [](const QSet<int> &) { return true; }, &starts).verdict, QString("none"));
+            QCOMPARE(hunt(needs, [](const QSet<int> &) { return false; }, &starts).verdict, QString("gone"));
+        }
+        // Two that need each other
+        const auto r = hunt({ { 1 }, { 0 }, {} }, [](const QSet<int> &on) { return on.contains(2); }, &starts);
+        QCOMPARE(r.found, QVector<int>{ 2 });
+    }
+    void hunting()
+    {
+        const QString id = m_core->instances()->create("Hunt", "26.3", "release", 0, "red", "fabric", "0.20.1"), mods = m_core->instances()->find(id)->gameDir() + "/mods/";
+        const auto mod = [&](const QString &name, const O &needs, const QByteArray &inside = {}) {
+            QHash<QString, QByteArray> files{ { "fabric.mod.json", StandIn::json({ { "id", name }, { "name", name.toUpper() }, { "version", "1" }, { "depends", needs } }) } };
+            if (!inside.isEmpty()) files.insert("META-INF/jars/in.jar", inside);
+            Util::writeFile(mods + name + "-1.jar", zip(files));
+        };
+        mod("alpha", { { "zeta", "*" }, { "minecraft", "*" } });
+        mod("bad", {});
+        mod("carry", { }, jar("hidden"));
+        mod("delta", { { "hidden", "*" } });
+        mod("zeta", {});
+        Util::writeFile(mods + "was-off.jar.disabled", jar("wasoff"));
+        const QStringList before = tree(mods);
+        ModHunt *h = m_core->hunt();
+        h->setInstance(id);
+        QVERIFY(!h->active());
+        QSignalSpy msg(m_core, &Core::message), done(h, &ModHunt::finished);
+        m_core->startHunt(id, true);
+        QTRY_VERIFY(h->active());
+        QCOMPARE(h->total(), 5);
+        const QJsonArray order = Util::readJson(ModHunt::file(id)).value("mods").toArray();
+        QStringList names;
+        for (const QJsonValue &m : order) names << m.toObject().value("name").toString();
+        QCOMPARE(names, QStringList({ "ZETA", "ALPHA", "BAD", "CARRY", "DELTA" }));
+        QCOMPARE(order.at(4).toObject().value("needs").toArray(), A{ 3 }); // a mod inside another's file
+        QVERIFY(m_core->instances()->get(id).value("hunting").toBool());
+        // Nothing else changes the mods meanwhile
+        m_core->modSets()->setInstance(id);
+        m_core->modSets()->create("x", "y");
+        QVERIFY(m_core->modSets()->names().isEmpty());
+        m_core->change(id, { { "version", "1.12.2" } }, false);
+        QCOMPARE(m_core->instances()->find(id)->version, QString("26.3"));
+
+        const auto isOn = [&](const QString &m) { return QFileInfo::exists(mods + m + "-1.jar"); };
+        const QString crash = m_core->instances()->find(id)->gameDir() + "/crash";
+        QVERIFY(isOn("zeta") && !isOn("delta"));
+        for (int i = 0; h->verdict().isEmpty() && i < 9; ++i) {
+            QVERIFY(!h->played() && h->on() == int(tree(mods).filter(QRegularExpression("jar$")).size()));
+            if (isOn("bad")) Util::writeFile(crash, "x"); else QFile::remove(crash);
+            playToEnd(id);
+            QTRY_VERIFY(h->played());
+            QCOMPARE(h->crashed(), isOn("bad"));
+            if (i == 1) { // Louhos was closed in between, and an answer taken back
+                h->setInstance({});
+                h->setInstance(id);
+                const QStringList then = tree(mods);
+                h->answer(!isOn("bad"));
+                h->back();
+                QCOMPARE(tree(mods), then);
+                QVERIFY(h->played());
+            }
+            h->answer(isOn("bad"));
+        }
+        QFile::remove(crash);
+        QVERIFY(msg.isEmpty() && done.size() >= 3); // the page asks, so no message about crashing
+        QCOMPARE(h->verdict(), QString("mods"));
+        QCOMPARE(h->found().size(), 1);
+        QCOMPARE(h->found().first().toMap().value("file").toString(), QString("bad-1.jar"));
+        QCOMPARE(tree(mods), before);
+        h->stop({ "bad-1.jar" });
+        QVERIFY(!h->active() && !isOn("bad") && isOn("delta") && !QFileInfo::exists(ModHunt::file(id)));
+        QVERIFY(QFileInfo::exists(mods + "was-off.jar.disabled") && !m_core->instances()->get(id).value("hunting").toBool());
+        // A library goes off with what needs it
+        m_core->startHunt(id, false);
+        QTRY_VERIFY(h->active());
+        while (h->verdict().isEmpty()) h->answer(isOn("carry"));
+        QCOMPARE(h->found().first().toMap().value("along").toStringList(), QStringList("DELTA"));
+        h->stop({ "carry-1.jar" });
+        QVERIFY(!isOn("carry") && !isOn("delta") && isOn("alpha"));
+        for (const char *m : { "carry", "delta" }) QFile::rename(mods + m + "-1.jar.disabled", mods + m + "-1.jar");
+        // Stopped halfway: as it was
+        const QStringList now = tree(mods);
+        m_core->startHunt(id, false);
+        QTRY_VERIFY(h->active());
+        QVERIFY(tree(mods) != now);
+        h->stop();
+        QCOMPARE(tree(mods), now);
+        // Offered after a crash that doesn't say what to do
+        Util::writeFile(crash, "x");
+        playToEnd(id);
+        QCOMPARE(m_core->crash(id).last().toMap().value("action").toString(), QString("hunt"));
+        QFile::remove(crash);
+    }
+    void speed()
+    {
+        const QString sys = m_dir.path() + "/sys", list = m_dir.path() + "/pci.ids";
+        Util::writeFile(list, "# names\n1002  Advanced Micro Devices\n\t744c  Navi 31 [Radeon RX 7900 XTX]\n10de  NVIDIA Corporation\n\t744c  Wrong\n\t2786  AD104 [GeForce RTX 4070]\n\t\t1043 88e1  Someone's\n8086  Intel Corporation\n\t4680  AlderLake-S GT1 [UHD Graphics 770]\n");
+        const auto card = [&](const QString &n, const QString &slot, const QByteArray &vendor, const QByteArray &device, const QString &driver) {
+            const QString d = sys + "/devices/" + slot;
+            Util::writeFile(d + "/vendor", vendor + "\n");
+            Util::writeFile(d + "/device", device + "\n");
+            QDir().mkpath(sys + "/drivers/" + driver);
+            QDir().mkpath(sys + "/class/drm/" + n + "-DP-1");
+            QDir().mkpath(sys + "/class/drm/" + n);
+            QFile::link(sys + "/drivers/" + driver, d + "/driver");
+            QFile::link(d, sys + "/class/drm/" + n + "/device");
+        };
+        card("card0", "0000:00:02.0", "0x8086", "0x4680", "i915");
+        card("card1", "0000:01:00.0", "0x10de", "0x2786", "nvidia");
+        const auto all = Speed::cards(sys, { list });
+        QCOMPARE(all.size(), 2);
+        QCOMPARE(all.at(0).name, QString("Intel UHD Graphics 770"));
+        QCOMPARE(all.at(1).name, QString("NVIDIA GeForce RTX 4070"));
+        QCOMPARE(Speed::cards(sys, { "/nowhere" }).at(1).name, QString("NVIDIA 01:00.0"));
+        QProcessEnvironment e;
+        Speed::use(all.at(1), all, e);
+        QCOMPARE(e.value("__GLX_VENDOR_LIBRARY_NAME"), QString("nvidia"));
+        QCOMPARE(e.value("__NV_PRIME_RENDER_OFFLOAD"), QString("1"));
+        QVERIFY(!e.contains("DRI_PRIME"));
+        Speed::use(all.at(0), all, e);
+        QCOMPARE(e.value("DRI_PRIME"), QString("pci-0000_00_02_0!"));
+        QCOMPARE(e.value("__GLX_VENDOR_LIBRARY_NAME"), QString("mesa"));
+        QVERIFY(!e.contains("__NV_PRIME_RENDER_OFFLOAD") && !e.contains("__VK_LAYER_NV_optimus"));
+        QProcessEnvironment two;
+        Speed::use({ "0000:03:00.0", "AMD", "amdgpu" }, { all.at(0), { "0000:03:00.0", "AMD", "amdgpu" } }, two);
+        QCOMPARE(two.toStringList(), QStringList("DRI_PRIME=pci-0000_03_00_0!")); // both Mesa's: nothing else to say
+
+        // In front of Java, inside the instance's own wrapper
+        const QString bin = m_dir.path() + "/speedbin/", id = "survival-world";
+        const QByteArray path = qgetenv("PATH");
+        for (const char *p : { "gamemoderun", "mangohud", "own" }) {
+            Util::writeFile(bin + p, "#!/bin/sh\necho \"ran:$(basename $0) $1\"\n[ \"$1\" = --dlsym ] && shift\nexec \"$@\"\n");
+            QFile::setPermissions(bin + p, QFile::ReadOwner | QFile::ExeOwner);
+        }
+        qputenv("PATH", bin.toUtf8() + ":" + path);
+        const auto ran = [&] { playToEnd(id); QStringList o; for (const QString &l : lines(id)) if (l.startsWith("ran:")) o << QFileInfo(l.mid(4).section(u' ', 0, 0)).fileName(); return o; };
+        m_core->instances()->update(id, { { "wrapper", bin + "own" } });
+        QCOMPARE(ran(), QStringList("own"));
+        m_core->setGameMode(true);
+        m_core->setMangoHud(true);
+        QCOMPARE(ran(), QStringList({ "own", "gamemoderun", "mangohud" }));
+        m_core->instances()->update(id, { { "mangoHud", "off" }, { "wrapper", "gamemoderun" }, { "gpu", "0000:99:00.0" } });
+        QCOMPARE(ran(), QStringList("gamemoderun")); // once is enough
+        QVERIFY(lines(id).join(u'\n').contains("isn't there any more"));
+        QCOMPARE(Util::readJson(Util::path("instances/survival-world/instance.json")).value("mangoHud").toString(), QString("off"));
+        m_core->instances()->update(id, { { "wrapper", "" }, { "gpu", "" }, { "mangoHud", "" } });
+        QFile::remove(bin + "mangohud");
+        QCOMPARE(ran(), QStringList("gamemoderun"));
+        QVERIFY(lines(id).join(u'\n').contains("MangoHud is switched on, but isn't installed"));
+        qputenv("PATH", path);
+        m_core->setGameMode(false);
+        m_core->setMangoHud(false);
+    }
     void copying()
     {
         const QString id = "sets", game = m_core->instances()->find(id)->gameDir();
