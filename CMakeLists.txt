@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.21)
-project(louhos VERSION 0.8.0 LANGUAGES CXX)
+project(louhos VERSION 0.9.0 LANGUAGES CXX)
 
 set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -50,7 +50,7 @@ qt_add_qml_module(louhos
         src/colorscheme.h src/colorscheme.cpp src/shellstate.h src/scaledload.h
         src/history.h src/history.cpp src/modcheck.h src/modcheck.cpp
         src/shared.h src/shared.cpp src/modsets.h src/modsets.cpp src/storage.h src/storage.cpp
-        src/discord.h src/discord.cpp src/packexport.h src/packexport.cpp src/logview.h
+        src/discord.h src/discord.cpp src/packexport.h src/packexport.cpp src/logview.h src/java.h src/java.cpp
         src/core.h src/core.cpp
     QML_FILES ${QML_PATHS}
 )

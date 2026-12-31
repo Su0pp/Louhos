@@ -1,6 +1,7 @@
 #include "core.h"
 #include "pictures.h"
 
+#include <QFontDatabase>
 #include <QGuiApplication>
 #include <QIcon>
 #include <QJsonArray>
@@ -61,6 +62,9 @@ int main(int argc, char *argv[])
     QGuiApplication::setQuitOnLastWindowClosed(false);
     QQuickStyle::setStyle(QStringLiteral("Basic"));
     app.setWindowIcon(QIcon::fromTheme(QStringLiteral("louhos"), QIcon(QStringLiteral(":/qt/qml/Louhos/data/icons/louhos.png"))));
+
+    // Fonts that came with the package, for systems without a common folder of them
+    for (const QString &f : qEnvironmentVariable("LOUHOS_FONTS").split(u':', Qt::SkipEmptyParts)) QFontDatabase::addApplicationFont(f);
 
     // One Louhos for each data folder: a second start brings the first one forward.
     const QString name = QStringLiteral("louhos-%1-%2").arg(getuid()).arg(qHash(Util::dataDir(), 0), 0, 16);

@@ -51,17 +51,16 @@ Item {
         }
         ProgressLine {
             visible: cell.preparing
-            anchors { left: parent.left; right: parent.right; bottom: parent.bottom; margins: 20; bottomMargin: 14 }
+            anchors { left: parent.left; right: parent.right; bottom: parent.bottom; margins: 20; bottomMargin: 10 }
             implicitHeight: 6
             value: cell.game.progress === undefined ? -1 : cell.game.progress
         }
         Label {
-            visible: !cell.preparing
-            anchors { left: parent.left; right: parent.right; bottom: parent.bottom; margins: 20; bottomMargin: 12 }
+            anchors { left: parent.left; right: parent.right; bottom: parent.bottom; margins: 20; bottomMargin: cell.preparing ? 20 : 12 }
             font.pixelSize: Theme.textSm
             color: cell.state_ === "running" ? Theme.green : Theme.dark5
             elide: Text.ElideRight
-            text: cell.state_ === "running" ? (cell.game.status || qsTr("Running")) : Format.played(cell.game.lastPlayed, cell.game.playSeconds || 0)
+            text: cell.preparing ? Format.progress(cell.game) : cell.state_ === "running" ? (cell.game.status || qsTr("Running")) : Format.played(cell.game.lastPlayed, cell.game.playSeconds || 0)
         }
     }
 }

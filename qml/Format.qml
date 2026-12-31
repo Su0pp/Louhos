@@ -21,6 +21,11 @@ QtObject {
         if (!last || isNaN(last.getTime())) return qsTr("Not played yet")
         return qsTr("Played %1, %2 in total").arg(day(last)).arg(duration(seconds))
     }
+    // "Unpacking, 93%"
+    function progress(game) {
+        const s = game.status || qsTr("Preparing")
+        return game.progress > 0 && !s.includes("%") ? qsTr("%1, %2%").arg(s).arg(Math.floor(game.progress * 100)) : s
+    }
     function big(n) { return n >= 1e6 ? (n / 1e6).toFixed(n < 1e7 ? 1 : 0) + " M" : n >= 1e3 ? Math.round(n / 1e3) + " k" : String(n) }
     function memory(mb) { return qsTr("%1 GB").arg(Number((mb / 1024).toFixed(2))) }
     function windowNote(mode) {

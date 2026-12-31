@@ -80,6 +80,14 @@ Packs::JobPtr Packs::begin(const Instance &i)
     return j;
 }
 
+static constexpr double Got = 0.08, Downloaded = 0.9; // the parts of installing a modpack
+
+void Packs::step(const JobPtr &j, double from, double to, double p, const QString &text)
+{
+    j->at = qMax(j->at, from + (to - from) * qBound(0.0, p, 1.0)); // a file tried again doesn't take it back
+    m_store->setState(j->id, QStringLiteral("preparing"), j->at, text);
+}
+
 static Instance fresh(const QString &name)
 {
     static const char *const colours[] = { "blue", "magenta", "cyan", "green", "orange", "yellow", "red", "teal" };
@@ -100,7 +108,7 @@ void Packs::install(const QString &project, const QString &title, const QString 
     i.packVersion = version;
     const JobPtr j = begin(i);
     if (!j) return;
-    m_store->setState(j->id, QStringLiteral("preparing"), -1, tr("Getting the modpack"));
+    step(j, 0, Got, 0, tr("Getting the modpack"));
     getPicture(j->id, icon);
     QNetworkReply *r = m_net->get(Util::request(QUrl(QStringLiteral("https://api.modrinth.com/v2/version/") + version)));
     connect(r, &QNetworkReply::finished, this, [this, r, j] {
@@ -119,7 +127,7 @@ void Packs::install(const QString &project, const QString &title, const QString 
         connect(j->dl.get(), &Downloader::failed, this, [this, j](const QString &m) { fail(j, m); });
         connect(j->dl.get(), &Downloader::finished, this, [this, j] { openArchive(j); });
         connect(j->dl.get(), &Downloader::progress, this, [this, j](qint64 d, qint64 n) {
-            m_store->setState(j->id, QStringLiteral("preparing"), n > 0 ? double(d) / double(n) : -1, tr("Getting the modpack"));
+            step(j, 0, Got, n > 0 ? double(d) / double(n) : 0, tr("Getting the modpack"));
         });
         j->dl->start({ t });
     });
@@ -152,7 +160,7 @@ void Packs::pickFile()
 
 void Packs::openArchive(const JobPtr &j)
 {
-    m_store->setState(j->id, QStringLiteral("preparing"), -1, tr("Reading the modpack"));
+    step(j, Got, Downloaded, 0, tr("Reading the modpack"));
     QPointer<Packs> self(this);
     QThreadPool::globalInstance()->start([self, j] {
         const QString name = QStringLiteral("modrinth.index.json");
@@ -222,7 +230,7 @@ void Packs::gotIndex(const JobPtr &j, const QJsonObject &index)
         connect(j->dl.get(), &Downloader::failed, this, [this, j](const QString &m) { fail(j, m); });
         connect(j->dl.get(), &Downloader::finished, this, [this, j] { unpack(j); });
         connect(j->dl.get(), &Downloader::progress, this, [this, j](qint64 d, qint64 n) {
-            m_store->setState(j->id, QStringLiteral("preparing"), n > 0 ? double(d) / double(n) : -1, tr("Downloading %1 of %2").arg(Util::bytes(d), Util::bytes(n)));
+            step(j, Got, Downloaded, n > 0 ? double(d) / double(n) : 0, tr("Downloading %1 of %2").arg(Util::bytes(d), Util::bytes(n)));
         });
         j->dl->start(tasks);
     });
@@ -232,13 +240,18 @@ void Packs::unpack(const JobPtr &j)
 {
     const Instance *i = m_store->find(j->id);
     if (!i) return;
-    m_store->setState(j->id, QStringLiteral("preparing"), -1, tr("Unpacking"));
+    step(j, Downloaded, 1, 0, tr("Unpacking"));
     QPointer<Packs> self(this);
     QThreadPool::globalInstance()->start([self, j, root = i->gameDir()] {
         QString error;
+        double shown = 0;
         for (const QString &part : { QStringLiteral("overrides/"), QStringLiteral("client-overrides/") }) // the second goes on top
             if (error.isEmpty())
-                error = Util::extractZip(j->archive, [&](const QString &name) { return name.startsWith(part) ? Util::safeJoin(root, name.mid(part.size())) : QString(); });
+                error = Util::extractZip(j->archive, [&](const QString &name) { return name.startsWith(part) ? Util::safeJoin(root, name.mid(part.size())) : QString(); }, [&](double p) {
+                    if (p - shown < 0.02) return;
+                    shown = p;
+                    QMetaObject::invokeMethod(qApp, [self, j, p] { if (self && !*j->stop) self->step(j, Downloaded, 1, p, tr("Unpacking")); }, Qt::QueuedConnection);
+                });
         QMetaObject::invokeMethod(qApp, [self, j, error] {
             if (!self || *j->stop) return;
             if (error.isEmpty()) self->done(j);
@@ -373,7 +386,7 @@ void Packs::update(const QString &id, const QString &version)
 // modpack changed, and everything else in the folder is the player's.
 void Packs::startUpdate(const JobPtr &j)
 {
-    m_store->setState(j->id, QStringLiteral("preparing"), -1, tr("Getting the modpack"));
+    step(j, 0, Got, 0, tr("Getting the modpack"));
     const QString old = m_store->find(j->id)->packVersion;
     const QByteArray ids = QJsonDocument(QJsonArray{ old, j->version }).toJson(QJsonDocument::Compact).toPercentEncoding();
     QNetworkReply *r = m_net->get(Util::request(QUrl(QStringLiteral("https://api.modrinth.com/v2/versions?ids=") + QString::fromLatin1(ids))));
@@ -402,7 +415,7 @@ void Packs::startUpdate(const JobPtr &j)
 
 void Packs::planUpdate(const JobPtr &j)
 {
-    m_store->setState(j->id, QStringLiteral("preparing"), -1, tr("Comparing the versions"));
+    step(j, Got, Downloaded, 0, tr("Comparing the versions"));
     QPointer<Packs> self(this);
     const QString game = m_store->find(j->id)->gameDir();
     QThreadPool::globalInstance()->start([self, j, game] {
@@ -447,7 +460,7 @@ void Packs::planUpdate(const JobPtr &j)
                 connect(j->dl.get(), &Downloader::failed, self, [self, j](const QString &m) { self->fail(j, m); });
                 connect(j->dl.get(), &Downloader::finished, self, [self, j, to, before, after] { self->applyUpdate(j, to, before, after); });
                 connect(j->dl.get(), &Downloader::progress, self, [self, j](qint64 d, qint64 n) {
-                    self->m_store->setState(j->id, QStringLiteral("preparing"), n > 0 ? double(d) / double(n) : -1, tr("Downloading %1 of %2").arg(Util::bytes(d), Util::bytes(n)));
+                    self->step(j, Got, Downloaded, n > 0 ? double(d) / double(n) : 0, tr("Downloading %1 of %2").arg(Util::bytes(d), Util::bytes(n)));
                 });
                 j->dl->start(need);
             });
@@ -470,7 +483,7 @@ static QString projectOf(const QUrl &u) // https://cdn.modrinth.com/data/<projec
 
 void Packs::applyUpdate(const JobPtr &j, const Instance &to, const QJsonObject &oldIndex, const QJsonObject &newIndex)
 {
-    m_store->setState(j->id, QStringLiteral("preparing"), -1, tr("Putting it in place"));
+    step(j, Downloaded, 1, 0, tr("Putting it in place"));
     // From here on it's quick, and stopping halfway would leave a mix. So it can't be cancelled.
     m_jobs.remove(j->id);
     QPointer<Packs> self(this);
@@ -743,7 +756,7 @@ QVariantList Packs::found() const
         QString line = QStringLiteral("Minecraft ") + f.instance.version;
         if (!f.instance.loader.isEmpty()) line += QStringLiteral(", %1 %2").arg(LoaderList::title(f.instance.loader), f.instance.loaderVersion);
         out << QVariantMap{ { "launcher", f.launcher }, { "name", f.instance.name }, { "line", line }, { "note", f.note }, { "folder", f.folder },
-                            { "icon", f.instance.icon }, { "colour", f.instance.colour }, { "picture", f.picture }, { "imported", m_imported.contains(foundKey(f)) } };
+                            { "icon", f.instance.icon }, { "colour", f.instance.colour }, { "picture", f.picture }, { "imported", m_imported.contains(foundKey(f)) }, { "instance", m_imported.value(foundKey(f)) } };
     }
     return out;
 }
@@ -814,9 +827,9 @@ void Packs::import(int row)
     const Found f = m_found.at(row);
     const JobPtr j = begin(f.instance);
     if (!j) return;
-    m_imported.insert(foundKey(f));
+    m_imported.insert(foundKey(f), j->id);
     emit foundChanged();
-    m_store->setState(j->id, QStringLiteral("preparing"), -1, tr("Copying"));
+    m_store->setState(j->id, QStringLiteral("preparing"), 0, tr("Copying"));
     if (QFile pic(f.picture); !f.picture.isEmpty() && pic.open(QIODevice::ReadOnly)) m_store->setPicture(j->id, pic.read(32 * 1024 * 1024));
     const Instance *made = m_store->find(j->id);
     QPointer<Packs> self(this);

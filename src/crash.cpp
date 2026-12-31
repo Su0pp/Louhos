@@ -48,10 +48,12 @@ QVector<Crash::Finding> Crash::explain(const QString &log)
     if (log.contains(QLatin1String("Could not reserve enough space for")) || log.contains(QLatin1String("Invalid maximum heap size")))
         add(t("It was given more memory than there is"), t("Lower the memory in this instance's settings."), QStringLiteral("memory"));
     if (log.contains(QLatin1String("LinuxDisplay.getAvailableDisplayModes")))
-        add(t("xrandr isn't installed"), t("Minecraft 1.12 and older need it to list screens. On Arch: sudo pacman -S xorg-xrandr"));
+        add(t("xrandr isn't installed"), t("Minecraft 1.12 and older need it to list screens. On Arch: sudo pacman -S xorg-xrandr. Louhos' Nix package brings its own."));
     static const QRegularExpression so = re("(?:error while loading shared libraries: |UnsatisfiedLinkError: .*?)(lib[\\w.+-]+\\.so[.\\d]*): cannot open shared object file");
     if (const auto m = so.match(log); m.hasMatch())
-        add(t("%1 isn't installed").arg(m.captured(1)), t("Something Minecraft or a mod uses needs this library from your system's packages."));
+        add(t("%1 isn't installed").arg(m.captured(1)), t("Something Minecraft or a mod uses needs this library from your system's packages. On NixOS, add it to the libraries of Louhos' package."));
+    if (log.contains(QLatin1String("NixOS cannot run dynamically linked executables")) || log.contains(QLatin1String("Could not start dynamically linked executable")))
+        add(t("This program isn't made for NixOS"), t("If you picked a Java yourself, use one from nixpkgs, or clear that setting so Louhos uses its own."), QStringLiteral("java"));
     if (log.contains(QLatin1String("GLFW error 65542")) || log.contains(QLatin1String("GLFW error 65543")) || log.contains(QLatin1String("Pixel format not accelerated"))
         || log.contains(QLatin1String("Failed to create the GLFW window")))
         add(t("The graphics driver couldn't open a window"), t("Restart if the driver was updated just now. On NVIDIA, the driver and the running kernel have to match."));

@@ -1,4 +1,5 @@
 #include "core.h"
+#include "java.h"
 #include "crash.h"
 #include "shared.h"
 
@@ -405,6 +406,7 @@ void Core::spawn(const QString &id, const Installed &in, const Accounts::Session
 
     QDir().mkpath(l.gameDir);
     auto *p = new QProcess(this);
+    p->setProcessEnvironment(Java::environment());
     p->setWorkingDirectory(l.gameDir);
     p->setProcessChannelMode(QProcess::MergedChannels);
     p->setProgram(cmd.takeFirst());

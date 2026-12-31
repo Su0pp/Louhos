@@ -32,6 +32,9 @@ Item {
             id: row
             required property int index
             required property var modelData
+            property var game: Core.instances.get(modelData.instance)
+            readonly property bool busy: modelData.imported && game.state_ === "preparing"
+            Connections { target: Core.instances; enabled: row.modelData.imported; function onInstanceChanged(id) { if (id === row.modelData.instance) row.game = Core.instances.get(id) } }
             width: list.width
             height: 88
             radius: Theme.radiusLgx
@@ -39,10 +42,13 @@ Item {
             Tile { id: tile; x: 16; width: 56; height: 56; anchors.verticalCenter: parent.verticalCenter; art: row.modelData.icon; colour: row.modelData.colour; picture: row.modelData.picture }
             Column {
                 anchors { left: tile.right; leftMargin: 16; right: button.left; rightMargin: 14; verticalCenter: parent.verticalCenter }
-                spacing: 3
+                spacing: row.busy ? 5 : 3
                 Label { width: parent.width; text: row.modelData.name; font.pixelSize: Theme.textLg; font.weight: Font.Medium; elide: Text.ElideRight }
                 Label { width: parent.width; text: row.modelData.line; color: Theme.textVariant; elide: Text.ElideRight }
+                Label { visible: row.busy; width: parent.width; elide: Text.ElideRight; font.pixelSize: Theme.textSm; color: Theme.primary; text: Format.progress(row.game) }
+                ProgressLine { visible: row.busy; width: parent.width; implicitHeight: 6; value: row.game.progress === undefined ? -1 : row.game.progress }
                 Label {
+                    visible: !row.busy
                     width: parent.width; elide: row.modelData.note ? Text.ElideRight : Text.ElideMiddle; font.pixelSize: Theme.textSm
                     color: row.modelData.note ? Theme.yellow : Theme.dark5
                     text: row.modelData.note || qsTr("%1, %2").arg(row.modelData.launcher).arg(row.modelData.folder)
@@ -52,10 +58,10 @@ Item {
                 id: button
                 anchors { right: parent.right; rightMargin: 16; verticalCenter: parent.verticalCenter }
                 width: 116
-                enabled: !row.modelData.imported
-                style: enabled ? "filled" : "tonal"
-                text: enabled ? qsTr("Import") : qsTr("Imported")
-                onClicked: root.packs.import(row.index)
+                enabled: row.busy || !row.modelData.imported
+                style: row.modelData.imported ? "tonal" : "filled"
+                text: row.busy ? qsTr("Stop") : row.modelData.imported ? qsTr("Imported") : qsTr("Import")
+                onClicked: row.busy ? Core.stop(row.modelData.instance) : root.packs.import(row.index)
             }
         }
     }

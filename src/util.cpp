@@ -150,9 +150,19 @@ int compareVersions(const QString &a, const QString &b)
     return 0;
 }
 
-QString extractZip(const QString &file, const std::function<QString(const QString &)> &target)
+QString extractZip(const QString &file, const std::function<QString(const QString &)> &target, const std::function<void(double)> &progress)
 {
     QString error;
+    qint64 total = 0, done = 0;
+    if (progress) { // how much there is; only the list at the end is read for this
+        archive *a = archive_read_new();
+        archive_read_support_format_zip(a);
+        archive_entry *e = nullptr;
+        if (archive_read_open_filename(a, QFile::encodeName(file).constData(), 65536) == ARCHIVE_OK)
+            while (archive_read_next_header(a, &e) == ARCHIVE_OK)
+                if (const char *raw = archive_entry_pathname(e); raw && !target(QFile::decodeName(raw)).isEmpty()) total += archive_entry_size(e);
+        archive_read_free(a);
+    }
     archive *a = archive_read_new();
     archive_read_support_format_zip(a);
     if (archive_read_open_filename(a, QFile::encodeName(file).constData(), 65536) != ARCHIVE_OK) error = QString::fromUtf8(archive_error_string(a));
@@ -170,8 +180,11 @@ QString extractZip(const QString &file, const std::function<QString(const QStrin
         if (!f.open(QIODevice::WriteOnly)) { error = QStringLiteral("couldn't write %1").arg(to); break; }
         char buf[65536];
         la_ssize_t n;
-        while ((n = archive_read_data(a, buf, sizeof buf)) > 0)
+        while ((n = archive_read_data(a, buf, sizeof buf)) > 0) {
             if (f.write(buf, n) != n) break;
+            done += n;
+            if (total > 0) progress(qMin(1.0, double(done) / double(total)));
+        }
         if (n != 0) error = QStringLiteral("it's damaged, or the disk is full");
         else if (!f.commit()) error = QStringLiteral("couldn't write %1").arg(to);
     }

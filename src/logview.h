@@ -21,9 +21,9 @@ public:
     GameLog *log() const { return qobject_cast<GameLog *>(sourceModel()); }
     void setLog(GameLog *l) { if (l == log()) return; setSourceModel(l); emit changed(); emit countChanged(); }
     QString words() const { return m_words; }
-    void setWords(const QString &w) { if (w == m_words) return; m_words = w; m_list = w.split(u' ', Qt::SkipEmptyParts); invalidateFilter(); emit changed(); emit countChanged(); }
+    void setWords(const QString &w) { if (w == m_words) return; change([&] { m_words = w; m_list = w.split(u' ', Qt::SkipEmptyParts); }); emit changed(); emit countChanged(); }
     QString level() const { return m_level; }
-    void setLevel(const QString &l) { if (l == m_level) return; m_level = l; invalidateFilter(); emit changed(); emit countChanged(); }
+    void setLevel(const QString &l) { if (l == m_level) return; change([&] { m_level = l; }); emit changed(); emit countChanged(); }
     int count() const { return rowCount(); }
 
 signals:
@@ -44,6 +44,17 @@ protected:
     }
 
 private:
+    template<class F> void change(F f)
+    {
+#if QT_VERSION >= QT_VERSION_CHECK(6, 10, 0)
+        beginFilterChange();
+        f();
+        endFilterChange();
+#else
+        f();
+        invalidateFilter();
+#endif
+    }
     QString m_words, m_level = QStringLiteral("all");
     QStringList m_list;
 };

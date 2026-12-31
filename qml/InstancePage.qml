@@ -55,7 +55,7 @@ Item {
             width: parent.width
             elide: Text.ElideRight
             color: root.state_ === "running" ? Theme.green : Theme.dark5
-            text: root.state_ === "running" ? (root.game.status || qsTr("Running")) : root.state_ === "preparing" ? root.game.status
+            text: root.state_ === "running" ? (root.game.status || qsTr("Running")) : root.state_ === "preparing" ? Format.progress(root.game)
                 : Format.played(root.game.lastPlayed, root.game.playSeconds || 0)
         }
     }
@@ -223,7 +223,7 @@ Item {
             SettingRow {
                 last: true
                 title: qsTr("Java")
-                detail: qsTr("Empty uses the one Mojang picked for this version.")
+                detail: qsTr("Empty uses the one this version asks for.")
                 SettingField { width: 340; mono: true; value: root.game.javaPath || ""; placeholderText: "/usr/lib/jvm/default/bin/java"; onSaved: t => form.set("javaPath", t) }
             }
         }

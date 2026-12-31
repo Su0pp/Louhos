@@ -1,4 +1,5 @@
 #include "installer.h"
+#include "java.h"
 #include "loaders.h"
 
 #include <QCoreApplication>
@@ -277,6 +278,7 @@ void Installer::nextProcessor()
 
     m_proc = new QProcess(this);
     m_proc->setProcessChannelMode(QProcess::MergedChannels);
+    m_proc->setProcessEnvironment(Java::environment());
     m_proc->setWorkingDirectory(m_loaderDir);
     m_proc->setStandardOutputFile(m_loaderDir + QStringLiteral("/install.log"), QIODevice::Append);
     auto done = [this, s, name](bool ok) {
@@ -392,6 +394,18 @@ void Installer::java()
         if (!QFileInfo(m_req.customJava).isExecutable()) { fail(tr("There's no Java at %1.").arg(m_req.customJava)); return; }
         m_out.java = m_req.customJava;
         check();
+        return;
+    }
+    const int wanted = m_out.version.value(QLatin1String("javaVersion")).toObject().value(QLatin1String("majorVersion")).toInt(8);
+    if (const QString ours = Java::pick(wanted); !ours.isEmpty()) {
+        m_out.java = ours;
+        check();
+        return;
+    }
+    if (!Java::othersStart()) {
+        fail(Java::given().isEmpty()
+                 ? tr("Mojang's Java doesn't start on NixOS by itself. Start Louhos from its Nix package, or pick a Java in the instance's settings.")
+                 : tr("This version needs Java %1, and Louhos' Nix package has none. Pick one in the instance's settings, or add it to the package's jdks.").arg(wanted));
         return;
     }
     const QString component = m_out.version.value(QLatin1String("javaVersion")).toObject()

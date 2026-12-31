@@ -46,7 +46,7 @@ account that owns Minecraft: Java Edition. Without one, only Minecraft's own dem
 - After a crash, what probably went wrong and a button that helps: finding a missing mod, switching off a broken one,
   changing the memory
 - Your own picture for an instance, or one of the built-in looks
-- The Java version each Minecraft version asks for, downloaded from Mojang
+- The Java version each Minecraft version asks for, downloaded from Mojang (or from nixpkgs on NixOS)
 - Every downloaded game file checked against its published checksum where there is one, and a repair button that checks them again
 - Sign-in with Microsoft in your browser. With more than one account, you switch between them on the library page
 - Minecraft in a window of the size you choose or fullscreen, for all instances or each one
@@ -74,8 +74,8 @@ account that owns Minecraft: Java Edition. Without one, only Minecraft's own dem
       settings in several instances, sets of mods to switch together, a set of performance mods, a page for disk space
 - [x] **8. Sharing:** exporting an instance as an `.mrpack`, data packs, searching the log and sharing it, showing what
       you play on Discord
-- [ ] **9. Your player:** skins, the capes your account owns, and a server list with who's online
-- [ ] **10. NixOS:** a flake, and running Minecraft and its Java on NixOS
+- [x] **9. NixOS:** a flake, with the Java and libraries Minecraft needs there
+- [ ] **10. Your player:** skins, the capes your account owns, and a server list with who's online
 - [ ] **11. Optimisation:** less work for the processor, starting with opening an instance
 
 ## Starting an instance from elsewhere
@@ -137,6 +137,37 @@ cmake -S . -B build -DCMAKE_BUILD_TYPE=Release -DCMAKE_INSTALL_PREFIX=/usr
 cmake --build build -j$(nproc)
 ./build/louhos                  # try it
 sudo cmake --install build      # install it
+```
+
+### NixOS
+
+Add Louhos to your system's flake. The address is that of the archive, since Nix can't read this repository's SHA-256 git
+history, so `github:Su0pp/Louhos` doesn't work:
+
+```nix
+{
+  inputs.louhos.url = "https://github.com/Su0pp/Louhos/archive/refs/heads/main.tar.gz";
+
+  # in your system's modules, with specialArgs = { inherit inputs; }:
+  environment.systemPackages = [ inputs.louhos.packages.x86_64-linux.default ];
+}
+```
+
+`nix flake update louhos` brings a newer one. Run it too if Nix says the hash of the archive doesn't match, which happens
+after the repository has changed. To try it without installing:
+
+```sh
+nix run https://github.com/Su0pp/Louhos/archive/refs/heads/main.tar.gz
+```
+
+In a folder you cloned, use `nix build path:.` and `nix develop path:.`.
+
+Mojang's Java and the libraries Minecraft expects aren't made for NixOS, so the package brings Java 8, 17, 21 and 25 from
+nixpkgs, and the libraries, and gives them to the game. `nix-ld` isn't needed. Graphics drivers come from your system
+(`hardware.graphics.enable`). If a mod needs a library that isn't there:
+
+```nix
+louhos.override { extraLibraries = [ pkgs.libGLU ]; }
 ```
 
 ## Where things are kept

@@ -1,5 +1,6 @@
 #include "core.h"
 #include "logview.h"
+#include "java.h"
 #include "crash.h"
 #include "shared.h"
 #include "standin.h"
@@ -173,7 +174,7 @@ class Tst : public QObject
             return xerr ? StandIn::Answer{ 401, StandIn::json({ { "XErr", xerr } }) } : StandIn::Answer{ 200, StandIn::json(xbl) };
         };
         m_net.handlers["/api.minecraftservices.com/authentication/login_with_xbox"] = [this, minecraftStatus](const QByteArray &, const QByteArray &b) {
-            if (minecraftStatus != 200 || !b.contains("XBL3.0 x=hash;xbl")) return StandIn::Answer{ minecraftStatus == 200 ? 400 : minecraftStatus, "{}" };
+            if (minecraftStatus != 200 || !b.contains("XBL3.0 x=hash;xbl")) return StandIn::Answer{ minecraftStatus == 200 ? 400 : minecraftStatus, StandIn::json({ { "errorMessage", minecraftStatus == 403 ? "Invalid app registration, see https://aka.ms/AppRegInfo" : "Something else" } }) };
             return StandIn::Answer{ 200, StandIn::json({ { "access_token", "minecraft-token-secret" }, { "expires_in", m_expires } }) };
         };
         m_net.handlers["/api.minecraftservices.com/minecraft/profile"] = [](const QByteArray &h, const QByteArray &) {
@@ -588,9 +589,18 @@ private slots:
         m_core->packs()->install("PROJ", "Pack Title", "V1");
         QCOMPARE(made.size(), 1);
         const QString id = made.first().first().toString();
+        QList<double> bar; // one that only goes up
+        QStringList said;
+        const auto watch = connect(m_core->instances(), &InstanceStore::instanceChanged, this, [&](const QString &x) {
+            const QVariantMap i = m_core->instances()->get(x);
+            if (x == id && i.value("state_") == "preparing") { bar << i.value("progress").toDouble(); said << i.value("status").toString(); }
+        });
         m_core->play(id); // not while it's being made
         QTRY_COMPARE(msg.size(), 1);
         QCOMPARE(msg.first().first().toString(), QString("Pack Title is ready to play."));
+        disconnect(watch);
+        QVERIFY(std::is_sorted(bar.begin(), bar.end()) && bar.first() >= 0 && bar.last() > 0.95);
+        QVERIFY(said.contains("Reading the modpack") && said.contains("Unpacking"));
         const QString dir = Util::path("instances/" + id);
         QCOMPARE(tree(dir), QStringList({ "instance.json", "minecraft/config/a.txt", "minecraft/mods/m.jar" }));
         QFile a(dir + "/minecraft/config/a.txt");
@@ -1047,6 +1057,7 @@ private slots:
         QCOMPARE(got.value("playSeconds").toInt(), 7200);
         QCOMPARE(got.value("javaArgs").toString(), QString());
         QVERIFY(p->found().at(0).toMap().value("imported").toBool());
+        QCOMPARE(p->found().at(0).toMap().value("instance").toString(), id);
 
         msg.clear();
         made.clear();
@@ -1195,7 +1206,8 @@ private slots:
         QTest::addColumn<int>("status");
         QTest::addColumn<qint64>("xerr");
         QTest::addColumn<QString>("says");
-        QTest::newRow("app not approved") << 403 << qint64(0) << "hasn't approved";
+        QTest::newRow("app not approved") << 403 << qint64(0) << "70fbfa01-6e08-4e09-bda1-87feab3d8a0e";
+        QTest::newRow("another reason") << 401 << qint64(0) << "(401): Something else";
         QTest::newRow("no xbox profile") << 200 << qint64(2148916233) << "no Xbox profile";
         QTest::newRow("child") << 200 << qint64(2148916238) << "family";
     }
@@ -1620,6 +1632,50 @@ private slots:
         QCOMPARE(fakes[0].said.size(), before);
         m_core->setDiscordOn(true);
         qputenv("XDG_RUNTIME_DIR", (m_dir.path() + "/none").toUtf8());
+    }
+
+    void ownJava()
+    {
+        // As in the Nix store: the program is a link to where the release file is. The last one has none, and is asked.
+        const QString d = m_dir.path() + "/jdks/";
+        QByteArray all;
+        for (const auto &[name, version] : { std::pair("a", "1.8.0_472"), { "b", "17.0.17" }, { "c", "25.0.1" } }) {
+            Util::writeFile(d + name + "/lib/openjdk/release", QByteArray("IMPLEMENTOR=\"N/A\"\nJAVA_VERSION=\"") + version + "\"\n");
+            Util::writeFile(d + name + "/lib/openjdk/bin/java", script());
+            QFile::setPermissions(d + name + "/lib/openjdk/bin/java", QFile::ReadOwner | QFile::WriteOwner | QFile::ExeOwner);
+            QVERIFY(QFile::link(d + name + "/lib/openjdk/bin", d + name + "/bin"));
+            all += (d + name + "/bin/java:").toUtf8();
+        }
+        Util::writeFile(d + "d/java", "#!/bin/sh\necho 'openjdk version \"21.0.9\" 2025-10-21' >&2\n");
+        QFile::setPermissions(d + "d/java", QFile::ReadOwner | QFile::ExeOwner);
+        qputenv("LOUHOS_JAVA_PATHS", all + (d + "d/java:/nowhere/java").toUtf8());
+        QCOMPARE(Java::pick(8), d + "a/bin/java");
+        QCOMPARE(Java::pick(16), d + "b/bin/java");
+        QCOMPARE(Java::pick(21), d + "d/java");
+        QCOMPARE(Java::pick(25), d + "c/bin/java");
+        QCOMPARE(Java::pick(26), QString());
+
+        // Used for the game, which gets the libraries. Louhos itself doesn't.
+        qputenv("LOUHOS_LIBRARY_PATH", "/given/lib");
+        qputenv("LD_LIBRARY_PATH", "/mine");
+        const QString w = d + "wrap";
+        Util::writeFile(w, "#!/bin/sh\necho \"libs:$LD_LIBRARY_PATH java:$1\"\nexec \"$@\"\n");
+        QFile::setPermissions(w, QFile::ReadOwner | QFile::ExeOwner);
+        m_core->instances()->update("survival-world", { { "wrapper", w } });
+        playToEnd("survival-world");
+        QVERIFY(lines("survival-world").contains("libs:/given/lib:/mine java:" + d + "c/bin/java"));
+        qunsetenv("LOUHOS_LIBRARY_PATH");
+        qunsetenv("LD_LIBRARY_PATH");
+        qunsetenv("LOUHOS_JAVA_PATHS");
+        QCOMPARE(Java::environment().value("LD_LIBRARY_PATH"), QString());
+        m_core->instances()->update("survival-world", { { "wrapper", "" } });
+
+        const QString root = m_dir.path() + "/root";
+        QVERIFY(Java::othersStart(root));
+        Util::writeFile(root + "/etc/NIXOS", "");
+        QVERIFY(!Java::othersStart(root));
+        Util::writeFile(root + "/run/current-system/sw/share/nix-ld/lib/ld.so", "");
+        QVERIFY(Java::othersStart(root));
     }
 
     // What's left has to be enough for withoutNetwork, right after this

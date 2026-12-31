@@ -331,9 +331,12 @@ void Accounts::xbox(const QString &msToken, Tokens t, const std::shared_ptr<bool
                 full.minecraft = o.value(QLatin1String("access_token")).toString();
                 full.expires = QDateTime::currentDateTimeUtc().addSecs(o.value(QLatin1String("expires_in")).toInteger(86400));
                 if (full.minecraft.isEmpty()) {
-                    done({}, {}, { status == 403 ? tr("Microsoft's part worked, but Minecraft hasn't approved Louhos' app yet. "
-                                                      "This starts working by itself once the application is accepted.")
-                                                 : tr("Minecraft turned the sign-in down (%1).").arg(status) });
+                    // Its own words tell an app it doesn't know from any other reason.
+                    const QString said = o.value(QLatin1String("errorMessage")).toString(o.value(QLatin1String("error")).toString()).simplified().left(300);
+                    done({}, {}, { said.contains(QLatin1String("app registration"), Qt::CaseInsensitive)
+                                       ? tr("Microsoft's part worked, but Minecraft's servers don't accept Louhos' app yet. After an approval that can take some hours. "
+                                            "The app's ID is %1. Minecraft said: %2").arg(m_clientId, said)
+                                   : said.isEmpty() ? tr("Minecraft turned the sign-in down (%1).").arg(status) : tr("Minecraft turned the sign-in down (%1): %2").arg(status).arg(said) });
                     return;
                 }
                 send(QUrl(QStringLiteral("https://api.minecraftservices.com/minecraft/profile")), {}, {}, full.minecraft,

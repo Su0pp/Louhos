@@ -40,7 +40,7 @@ bool isSha1(const QString &s);
 QNetworkRequest request(const QUrl &url);
 QString bytes(qint64 n);
 // Unpacks the files that target() gives a place for. Returns what went wrong, or nothing.
-QString extractZip(const QString &file, const std::function<QString(const QString &name)> &target);
+QString extractZip(const QString &file, const std::function<QString(const QString &name)> &target, const std::function<void(double)> &progress = {});
 bool trash(const QString &path);
 // Chosen files from a zip or jar, by name. Anything over 4 MB is left out.
 QHash<QString, QByteArray> readZip(const QString &file, const QStringList &names);

@@ -23,7 +23,7 @@ class Packs : public QObject
     Q_PROPERTY(QVariantList versions READ versions NOTIFY versionsChanged)
     Q_PROPERTY(bool busy READ busy NOTIFY versionsChanged)
     Q_PROPERTY(QString error READ error NOTIFY versionsChanged)
-    // Instances of other launchers on this computer: { launcher, name, line, note, folder, imported }
+    // Instances of other launchers on this computer: { launcher, name, line, note, folder, imported, instance }
     Q_PROPERTY(QVariantList found READ found NOTIFY foundChanged)
     Q_PROPERTY(bool scanning READ scanning NOTIFY foundChanged)
 public:
@@ -80,6 +80,7 @@ private:
         bool temporary = false;
         QString staging;        // when updating
         QString version;        // to this one
+        double at = 0;          // how far the whole of it is
         std::unique_ptr<Downloader> dl;
         std::shared_ptr<std::atomic<bool>> stop = std::make_shared<std::atomic<bool>>(false);
     };
@@ -93,6 +94,8 @@ private:
     void openArchive(const JobPtr &j);
     void gotIndex(const JobPtr &j, const QJsonObject &index);
     void unpack(const JobPtr &j);
+    // One bar for all of it: this part runs from one point to another. p: how far the part is.
+    void step(const JobPtr &j, double from, double to, double p, const QString &text);
     void fail(const JobPtr &j, const QString &why);
     void done(const JobPtr &j);
     void clean(const JobPtr &j);
@@ -108,7 +111,7 @@ private:
     QString m_project, m_error;
     bool m_busy = false, m_scanning = false;
     QVector<Found> m_found;
-    QSet<QString> m_imported;
+    QHash<QString, QString> m_imported; // which found one -> the instance it became
     QStringList m_extra; // folders picked by hand
     QHash<QString, JobPtr> m_jobs;
 };

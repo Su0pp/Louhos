@@ -52,6 +52,10 @@ ApplicationWindow {
         }
     }
     Connections {
+        target: Core.packs
+        function onCreated() { if (win.page === "modpacks") win.home() } // a file opened there: its progress is in the library
+    }
+    Connections {
         target: Core.accounts
         function onSignedIn(name) { snack.show(qsTr("Signed in as %1").arg(name), false) }
     }
