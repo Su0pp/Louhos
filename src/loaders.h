@@ -34,6 +34,9 @@ public:
     Q_INVOKABLE void look(const QString &kind, const QString &game);
     Q_INVOKABLE static QString title(const QString &kind);
 
+    // Is there something newer than have? Asks once per start and Minecraft version; newestChanged says when it's known.
+    Q_INVOKABLE QString newer(const QString &kind, const QString &game, const QString &have);
+
     // Other launchers leave out the last part of some old Forge versions. Finds the full one.
     void resolve(const QString &kind, const QString &game, const QString &version, QObject *context, const std::function<void(const QString &)> &then);
 
@@ -44,9 +47,14 @@ public:
 
 signals:
     void changed();
+    void newestChanged();
 
 private:
     void get(const QUrl &url, const std::function<void(int status, const QByteArray &, const QString &error)> &then);
+    using Loaded = std::function<void(int status, const QByteArray &, const QString &error, const QByteArray &promotions)>;
+    void fetch(const QString &kind, const QString &game, const Loaded &then);
+    static QString bestOf(const QVector<Entry> &rows);
+    QHash<QString, QString> m_newest; // by kind and Minecraft version; empty while it's being asked
     void show(const QVector<Entry> &rows, const QString &error = {});
     QNetworkAccessManager *m_net;
     QVector<Entry> m_rows;

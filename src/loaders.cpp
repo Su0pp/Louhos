@@ -18,11 +18,27 @@ QString LoaderList::title(const QString &kind)
     return names.value(kind);
 }
 
-QString LoaderList::best() const
+QString LoaderList::best() const { return bestOf(m_rows); }
+QString LoaderList::bestOf(const QVector<Entry> &rows)
 {
-    for (const Entry &e : m_rows)
+    for (const Entry &e : rows)
         if (e.stable) return e.version;
-    return m_rows.isEmpty() ? QString() : m_rows.first().version;
+    return rows.isEmpty() ? QString() : rows.first().version;
+}
+
+QString LoaderList::newer(const QString &kind, const QString &game, const QString &have)
+{
+    if (title(kind).isEmpty() || game.isEmpty() || have.isEmpty()) return {};
+    const QString key = kind + u' ' + game;
+    if (!m_newest.contains(key)) {
+        m_newest.insert(key, {});
+        fetch(kind, game, [this, key, kind, game](int, const QByteArray &d, const QString &error, const QByteArray &promos) {
+            if (error.isEmpty()) m_newest.insert(key, bestOf(parse(kind, game, d, promos)));
+            emit newestChanged();
+        });
+    }
+    const QString best = m_newest.value(key);
+    return !best.isEmpty() && Util::compareVersions(best, have) > 0 ? best : QString();
 }
 
 QString LoaderList::neoForgeGame(const QString &version)
@@ -135,6 +151,11 @@ void LoaderList::look(const QString &kind, const QString &game)
         if (!error.isEmpty() && !unknown) show({}, tr("Couldn't load the versions of %1: %2").arg(title(kind), error));
         else show(rows, rows.isEmpty() ? tr("There's no %1 for Minecraft %2.").arg(title(kind), game) : QString());
     };
+    fetch(kind, game, finish);
+}
+
+void LoaderList::fetch(const QString &kind, const QString &game, const Loaded &finish)
+{
     if (kind == QLatin1String("forge")) {
         const QString base = QStringLiteral("https://files.minecraftforge.net/net/minecraftforge/forge/");
         get(QUrl(base + QStringLiteral("maven-metadata.json")), [this, base, finish](int s, const QByteArray &d, const QString &e) {

@@ -78,6 +78,7 @@ Item {
                     id: buttons
                     anchors { right: parent.right; rightMargin: 12; verticalCenter: parent.verticalCenter }
                     spacing: 2
+                    IconButton { icon: Icons.checklist; tip: qsTr("Materials"); onClicked: materials.start(root.game.instanceId, row.file) }
                     IconButton { icon: Icons.copy; tip: qsTr("Copy to other instances"); onClicked: targets.start(row.file, row.name) }
                     IconButton { icon: Icons.pencil; tip: qsTr("Rename"); onClicked: { const f = row.file; root.askName(qsTr("Rename the schematic"), "", row.name, qsTr("Rename"), n => root.all.rename(f, n)) } }
                     IconButton { icon: Icons.trash; tip: qsTr("Move to Trash"); onClicked: root.all.trash(row.file) }
@@ -96,6 +97,7 @@ Item {
             M3Button { visible: !root.all.usable && !root.all.busy && !!root.game.loader && !drop.containsDrag; enabled: root.game.state_ === "idle" && !root.game.hunting; anchors.horizontalCenter: parent.horizontalCenter; style: "tonal"; icon: Icons.puzzle; text: qsTr("Find Litematica"); onClicked: root.litematicaWanted() }
         }
     }
+    MaterialsDialog { id: materials }
     AddButton { text: qsTr("Add schematics"); onClicked: root.all.pickFile() }
     PickDialog {
         id: targets

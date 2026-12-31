@@ -202,9 +202,17 @@ Item {
                 SettingField { width: 300; maximumLength: 80; value: root.game.name || ""; onSaved: t => { if (t.trim()) form.set("name", t) } }
             }
             SettingRow {
+                id: versionRow
+                property int asked: 0
+                Connections { target: Core.loaders; function onNewestChanged() { ++versionRow.asked } }
+                readonly property string newer: { asked; return settings.visible && root.game.loader ? Core.loaders.newer(root.game.loader, root.game.version, root.game.loaderVersion) : "" }
                 title: qsTr("Version and mod loader")
-                detail: qsTr("Mods made for another version may not work.")
+                detail: newer ? qsTr("%1 %2 is out, this instance has %3.").arg(Core.loaders.title(root.game.loader)).arg(newer).arg(root.game.loaderVersion) + (root.game.pack ? " " + qsTr("The modpack was made with the one it has.") : "") : qsTr("Mods made for another version may not work.")
+                Row {
+                spacing: 8
+                M3Button { visible: versionRow.newer !== ""; enabled: root.free; text: qsTr("Update"); onClicked: content.updateLoader(versionRow.newer) }
                 M3Button { enabled: root.free; style: "tonal"; icon: Icons.pencil; text: (root.game.version || "") + (root.game.loader ? ", " + Core.loaders.title(root.game.loader) : ""); onClicked: versionDialog.start() }
+                }
             }
             SettingRow {
                 visible: !!root.game.pack
@@ -251,6 +259,12 @@ Item {
                 options: [{ value: "", text: qsTr("As in Settings") }, { value: "on", text: qsTr("On") }, { value: "off", text: qsTr("Off") }]
                 value: root.game[key] || ""
                 onPicked: v => form.set(key, v)
+            }
+            SettingRow {
+                visible: Core.hasVulkan(root.game.version || "")
+                title: qsTr("Graphics")
+                detail: root.game.graphics ? Format.graphicsNote(root.game.graphics) : Format.graphicsNote(Core.graphics)
+                Choice { key: "graphics"; options: [{ value: "", text: qsTr("As in Settings") }, { value: "game", text: qsTr("As in Minecraft") }, { value: "opengl", text: "OpenGL" }, { value: "vulkan", text: "Vulkan" }] }
             }
             SettingRow {
                 visible: Core.installed("gamemoderun") || !!root.game.gameMode

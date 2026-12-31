@@ -38,6 +38,10 @@ account that owns Minecraft: Java Edition. Without one, only Minecraft's own dem
 - Controls, video and sound settings and the server list in common between the instances you choose
 - Sets of mods to switch between, and a set of well-known performance mods to add to an instance
 - Before changing Minecraft version, a check of which mods have a version for it. They can change along, with the others switched off
+- A warning before starting Minecraft when two mods say they don't work together
+- Newer versions of the mod loader, with one click
+- Switching resource packs on and off, and their order (Minecraft 1.6 and newer)
+- OpenGL or Vulkan, for all instances or each one (Minecraft 26.2 and newer)
 - Undo for the mods, resource packs and shaders of an instance: what was there before each of the last 15 changes is kept
 - Importing instances from Prism Launcher, MultiMC and the official launcher, with worlds, mods and settings. They are
   copied; the originals aren't changed
@@ -51,7 +55,8 @@ account that owns Minecraft: Java Edition. Without one, only Minecraft's own dem
 - A collection of skins with a preview that turns, putting one on, and choosing between the capes your account owns
 - Showing your capes from OptiFine, MinecraftCapes, LabyMod and Cosmetica next to them, if you switch that on
 - Screenshots, with a viewer
-- Schematics for Litematica and Create: size, blocks and picture of each, adding, renaming, and copying them to other instances
+- Schematics for Litematica and Create: size, blocks and picture of each, adding, renaming, and copying them to other
+  instances. A list of the materials one takes, in stacks and shulker boxes, to tick off or copy
 - A page with your playtime by day, instance and version, and what Minecraft itself counts in your worlds: what you mined,
   crafted and killed, how far you travelled, and more
 - After a crash, what probably went wrong and a button that helps: finding a missing mod, switching off a broken one,
@@ -183,6 +188,7 @@ For the GameMode switch, set `programs.gamemode.enable = true;` in your system's
 |---|---|
 | `~/.local/share/louhos/instances/` | Your instances. The game's folder is `minecraft/` inside each one, world backups are in `backups/`, and what Undo needs is in `.history/` |
 | `~/.local/share/louhos/playtime.json` | How much you played each day |
+| `~/.local/share/louhos/materials.json` | What you've ticked off for each schematic |
 | `~/.local/share/louhos/shared/` | Game settings instances have in common |
 | `~/.local/share/louhos/{versions,loaders,libraries,assets,java}/` | Downloaded files, shared by all instances |
 | `~/.config/louhos/louhos.conf` | Settings |

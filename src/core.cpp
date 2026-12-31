@@ -1,5 +1,8 @@
 #include "core.h"
 #include "java.h"
+#include "modclash.h"
+#include "options.h"
+#include "packorder.h"
 #include "speed.h"
 #include "crash.h"
 #include "shared.h"
@@ -10,7 +13,10 @@
 #include <QGuiApplication>
 #include <QJsonDocument>
 #include <QNetworkReply>
+#include <QPointer>
 #include <QQmlEngine>
+#include <QRegularExpression>
+#include <QThreadPool>
 #include <QTimer>
 #include <algorithm>
 #include <csignal>
@@ -26,7 +32,7 @@ Core::Core(QObject *parent)
     : QObject(parent), m_versions(&m_net), m_loaders(&m_net), m_history(&m_instances), m_modCheck(&m_net, &m_instances), m_modVersions(&m_net, &m_instances), m_packExport(&m_net, &m_instances), m_modSets(&m_instances), m_hunt(&m_instances), m_storage(&m_instances),
       m_content(&m_net, &m_instances), m_modrinth(&m_net, &m_instances, &m_content), m_worlds(&m_instances), m_packs(&m_net, &m_instances, &m_loaders, &m_versions, &m_worlds),
       m_accounts(&m_net, qEnvironmentVariable("LOUHOS_CLIENT_ID", QString::fromLatin1(ClientId))),
-      m_servers(&m_instances), m_skins(&m_net, &m_accounts), m_schematics(&m_instances), m_stats(&m_instances, &m_accounts)
+      m_servers(&m_instances), m_skins(&m_net, &m_accounts), m_materials(&m_instances), m_schematics(&m_instances), m_stats(&m_instances, &m_accounts)
 {
     self = this;
     connect(&m_instances, &InstanceStore::failed, this, [this](const QString &m) { emit message(m, true, {}); });
@@ -239,6 +245,35 @@ void Core::openDataFolder() const { QDir().mkpath(dataDir()); QDesktopServices::
 void Core::play(const QString &id, const QString &world) { prepare(id, false, world); }
 void Core::join(const QString &id, const QString &server) { if (m_servers.usable(server)) prepare(id, false, {}, server.trimmed()); }
 void Core::repair(const QString &id) { prepare(id, true); }
+void Core::playAnyway(const QString &id, const QString &world, const QString &server) { prepare(id, false, world, server, true); }
+
+void Core::switchOff(const QString &id, const QString &file)
+{
+    const Instance *i = m_instances.find(id);
+    if (!i || i->hunting || i->state != QLatin1String("idle")) return;
+    const QString path = Util::safeJoin(i->gameDir() + QStringLiteral("/mods"), file);
+    if (!path.isEmpty() && !QFile::rename(path, path + QStringLiteral(".disabled"))) emit message(tr("Couldn't rename %1.").arg(file), true, {});
+    if (id == m_content.instance()) m_content.refresh();
+}
+
+bool Core::hasVulkan(const QString &version)
+{
+    static const QRegularExpression re(QStringLiteral("^(\\d+)\\.(\\d+)"));
+    const auto m = re.match(version);
+    return m.captured(1).toInt() > 26 || (m.captured(1).toInt() == 26 && m.captured(2).toInt() >= 2);
+}
+
+void Core::writeGraphics(const QString &gameDir, const QString &to)
+{
+    const QString file = gameDir + QStringLiteral("/options.txt"), usual = QStringLiteral("preferredGraphicsBackend"), other = QStringLiteral("graphicsApiPreference");
+    Options o;
+    o.read(file);
+    bool changed = false;
+    // Its name isn't the same everywhere, so what the game wrote itself decides.
+    if (o.has(other)) changed |= o.set(other, QStringLiteral("\"prefer_%1\"").arg(to), false);
+    if (o.has(usual) || !o.has(other)) changed |= o.set(usual, QStringLiteral("\"%1\"").arg(to), true);
+    if (changed) o.write(file);
+}
 
 void Core::change(const QString &id, const QVariantMap &values, bool backup, bool bring)
 {
@@ -335,7 +370,7 @@ void Core::shown(const QString &id)
     emit gameShown();
 }
 
-void Core::prepare(const QString &id, bool verify, const QString &world, const QString &server)
+void Core::prepare(const QString &id, bool verify, const QString &world, const QString &server, bool sure)
 {
     const Instance *i = m_instances.find(id);
     if (!i || m_runs.contains(id) || i->state != QLatin1String("idle")) return;
@@ -343,6 +378,7 @@ void Core::prepare(const QString &id, bool verify, const QString &world, const Q
     Run run;
     run.world = world;
     run.server = server;
+    run.sure = sure;
     run.installer = new Installer(&m_net, this);
     m_runs.insert(id, run);
     m_instances.setState(id, QStringLiteral("preparing"), -1, tr("Getting ready"));
@@ -376,6 +412,29 @@ void Core::drop(const QString &id, const QString &error)
 }
 
 void Core::launch(const QString &id, const Installed &in)
+{
+    const Instance *i = m_instances.find(id);
+    if (!i || i->loader.isEmpty() || i->hunting || m_runs.value(id).sure) { signIn(id, in); return; }
+    m_instances.setState(id, QStringLiteral("preparing"), -1, tr("Checking your mods"));
+    QPointer<Installer> wanted(m_runs.value(id).installer); // gone if it's cancelled meanwhile
+    QPointer<Core> self(this);
+    QThreadPool::globalInstance()->start([self, wanted, id, in, dir = i->gameDir() + QStringLiteral("/mods")] {
+        const QVector<Content::Item> mods = ModClash::read(dir);
+        QVariantList pairs;
+        for (const ModClash::Clash &c : ModClash::find(mods))
+            if (c.hard) pairs << QVariantMap{ { "one", mods.at(c.one).name }, { "oneFile", mods.at(c.one).file }, { "other", mods.at(c.other).name }, { "otherFile", mods.at(c.other).file } };
+        QMetaObject::invokeMethod(qApp, [self, wanted, id, in, pairs] {
+            if (!self || !wanted || self->m_runs.value(id).installer != wanted) return;
+            if (pairs.isEmpty()) { self->signIn(id, in); return; }
+            const Run r = self->m_runs.value(id);
+            self->drop(id);
+            emit self->needWindow();
+            emit self->clashFound(id, pairs, r.world, r.server);
+        }, Qt::QueuedConnection);
+    });
+}
+
+void Core::signIn(const QString &id, const Installed &in)
 {
     m_instances.setState(id, QStringLiteral("preparing"), -1, tr("Checking your sign-in"));
     QObject *stillWanted = m_runs.value(id).installer; // gone if it's cancelled meanwhile
@@ -412,6 +471,8 @@ void Core::spawn(const QString &id, const Installed &in, const Accounts::Session
         l.height = i->window.isEmpty() ? usual.value(QStringLiteral("height")).toInt() : i->height;
     }
     if (mode != QLatin1String("auto")) writeFullscreen(l.gameDir, mode == QLatin1String("fullscreen"));
+    if (const QString g = i->graphics.isEmpty() ? graphics() : i->graphics; hasVulkan(i->version) && (g == QLatin1String("opengl") || g == QLatin1String("vulkan"))) writeGraphics(l.gameDir, g);
+    PackOrder::settle(l.gameDir, i->version);
     l.demo = s.uuid.isEmpty(); // nobody signed in: Minecraft's own demo mode
     l.playerName = l.demo ? QStringLiteral("Player") : s.name;
     l.uuid = l.demo ? QStringLiteral("00000000000000000000000000000000") : s.uuid;

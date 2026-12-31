@@ -3,6 +3,7 @@
 #include "history.h"
 #include "instances.h"
 #include "loaders.h"
+#include "packorder.h"
 #include "util.h"
 
 #include <QDesktopServices>
@@ -370,7 +371,11 @@ static QString moveIn(const QString &game, const QString &staging, QJsonObject &
         for (const QString &key : idx.keys()) {
             if (idx.value(key).toObject().value(QLatin1String("project")).toString() != project || QFileInfo(key).path() != QFileInfo(rel).path()) continue;
             for (const QString &file : { game + u'/' + key, game + u'/' + key + off })
-                if (QFileInfo::exists(file)) { disabled = file.endsWith(off); Util::trash(file); }
+                if (QFileInfo::exists(file)) {
+                    disabled = file.endsWith(off);
+                    if (key.startsWith(QLatin1String("resourcepacks/"))) PackOrder::rename(game, QFileInfo(key).fileName(), QFileInfo(rel).fileName());
+                    Util::trash(file);
+                }
             idx.remove(key);
         }
         const QString to = game + u'/' + rel + (disabled ? off : QString());

@@ -29,6 +29,7 @@ QtObject {
     function big(n) { return n >= 1e6 ? (n / 1e6).toFixed(n < 1e7 ? 1 : 0) + " M" : n >= 1e3 ? Math.round(n / 1e3) + " k" : String(n) }
     function count(n) { return n >= 1e7 ? (n / 1e6).toFixed(n < 1e8 ? 1 : 0) + " M" : Math.round(n).toString().replace(/\B(?=(\d{3})+$)/g, "\u00a0") }
     function distance(m) { return m < 1000 ? qsTr("%1 m").arg(Math.round(m)) : m < 1e5 ? qsTr("%1 km").arg((m / 1000).toFixed(1)) : qsTr("%1 km").arg(count(m / 1000)) }
+    function graphicsNote(g) { return g === "opengl" ? qsTr("The older way of drawing. Most shaders need it.") : g === "vulkan" ? qsTr("The newer way of drawing. Not every mod works with it yet.") : qsTr("What's picked in Minecraft's video settings") }
     function memory(mb) { return qsTr("%1 GB").arg(Number((mb / 1024).toFixed(2))) }
     function windowNote(mode) {
         return mode === "windowed" ? qsTr("A tiling window manager may still pick its own size.") : mode === "fullscreen" ? qsTr("At your screen's own resolution") : ""

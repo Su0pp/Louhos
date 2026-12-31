@@ -38,6 +38,9 @@ QtObject {
     readonly property string forward:  g(0xF0054)
     readonly property string logText:  g(0xF09EE)
 
+    readonly property string checklist: g(0xF0756)
+    readonly property string up:       g(0xF005D)
+    readonly property string down:     g(0xF0045)
     readonly property string chart:    g(0xF0128)
     readonly property string blueprint: g(0xF0821)
     readonly property string shirt:    g(0xF0A7B)

@@ -18,7 +18,7 @@ static const QString Unfinished = QStringLiteral("/.unfinished");
 QString Instance::picturePath() const { return picture.isEmpty() ? QString() : root() + u'/' + id + u'/' + picture; }
 
 static const char *const Roles[] = { "instanceId", "name", "version", "type", "colour", "iconIndex", "lastPlayed", "playSeconds",
-                                     "memoryMb", "window", "width", "height", "javaPath", "javaArgs", "wrapper", "loader", "loaderVersion", "picture", "pack", "packVersion", "backupKeep", "group", "share", "created", "state_", "progress", "status", "gameMode", "mangoHud", "gpu", "hunting" };
+                                     "memoryMb", "window", "width", "height", "javaPath", "javaArgs", "wrapper", "loader", "loaderVersion", "picture", "pack", "packVersion", "backupKeep", "group", "share", "created", "state_", "progress", "status", "gameMode", "mangoHud", "gpu", "graphics", "hunting" };
 
 InstanceStore::InstanceStore(QObject *parent) : QAbstractListModel(parent)
 {
@@ -56,6 +56,7 @@ InstanceStore::InstanceStore(QObject *parent) : QAbstractListModel(parent)
         i.gameMode = s("gameMode");
         i.mangoHud = s("mangoHud");
         i.gpu = s("gpu");
+        i.graphics = s("graphics");
         i.hunting = QFileInfo::exists(root() + u'/' + id + QStringLiteral("/hunt.json"));
         i.pack = s("pack");
         i.backupKeep = o.value(QLatin1String("backupKeep")).toInt();
@@ -85,7 +86,7 @@ QVariantMap InstanceStore::map(const Instance &i) const
              { "window", i.window }, { "width", i.width }, { "height", i.height }, { "javaPath", i.javaPath }, { "javaArgs", i.javaArgs },
              { "wrapper", i.wrapper }, { "loader", i.loader }, { "loaderVersion", i.loaderVersion },
              { "picture", i.picturePath() }, { "pack", i.pack }, { "packVersion", i.packVersion }, { "backupKeep", i.backupKeep }, { "group", i.group }, { "share", i.share }, { "created", i.created }, { "state_", i.state }, { "progress", i.progress }, { "status", i.status },
-             { "gameMode", i.gameMode }, { "mangoHud", i.mangoHud }, { "gpu", i.gpu }, { "hunting", i.hunting } };
+             { "gameMode", i.gameMode }, { "mangoHud", i.mangoHud }, { "gpu", i.gpu }, { "graphics", i.graphics }, { "hunting", i.hunting } };
 }
 
 QVariant InstanceStore::data(const QModelIndex &i, int role) const
@@ -214,7 +215,7 @@ bool InstanceStore::save(const Instance &i)
                             { "windowHeight", i.height }, { "javaPath", i.javaPath }, { "javaArgs", i.javaArgs }, { "wrapper", i.wrapper },
                             { "loader", i.loader }, { "loaderVersion", i.loaderVersion },
                             { "pack", i.pack }, { "packVersion", i.packVersion }, { "group", i.group }, { "share", i.share },
-                            { "gameMode", i.gameMode }, { "mangoHud", i.mangoHud }, { "gpu", i.gpu } };
+                            { "gameMode", i.gameMode }, { "mangoHud", i.mangoHud }, { "gpu", i.gpu }, { "graphics", i.graphics } };
     if (i.pictureSet) o.insert(QStringLiteral("picture"), i.picture);
     o.insert(QStringLiteral("backupKeep"), i.backupKeep);
     for (auto it = mine.begin(); it != mine.end(); ++it) o.insert(it.key(), it.value());
@@ -264,6 +265,7 @@ void InstanceStore::update(const QString &id, const QVariantMap &v)
     text("gameMode", i.gameMode);
     text("mangoHud", i.mangoHud);
     text("gpu", i.gpu);
+    text("graphics", i.graphics);
     save(i);
     touch(n);
 }

@@ -3,6 +3,7 @@
 #include "content.h"
 #include "discord.h"
 #include "history.h"
+#include "materials.h"
 #include "modcheck.h"
 #include "modhunt.h"
 #include "modversions.h"
@@ -63,6 +64,8 @@ class Core : public QObject
     Q_PROPERTY(Packs *packs READ packs CONSTANT)
     Q_PROPERTY(Worlds *worlds READ worlds CONSTANT)
     Q_PROPERTY(Shots *shots READ shots CONSTANT)
+    Q_PROPERTY(Materials *materials READ materials CONSTANT)
+    Q_PROPERTY(QString graphics READ graphics WRITE setGraphics NOTIFY settingsChanged) // game, opengl or vulkan, for instances that don't say
     Q_PROPERTY(Schematics *schematics READ schematics CONSTANT)
     Q_PROPERTY(Stats *stats READ stats CONSTANT)
     Q_PROPERTY(Servers *servers READ servers CONSTANT)
@@ -130,6 +133,14 @@ public:
     Packs *packs() { return &m_packs; }
     Worlds *worlds() { return &m_worlds; }
     Shots *shots() { return &m_shots; }
+    Materials *materials() { return &m_materials; }
+    QString graphics() const { return m_settings.value(QStringLiteral("speed/graphics"), QStringLiteral("game")).toString(); }
+    void setGraphics(const QString &g) { put(QStringLiteral("speed/graphics"), g); }
+    Q_INVOKABLE static bool hasVulkan(const QString &version); // since 26.2
+    static void writeGraphics(const QString &gameDir, const QString &to); // opengl or vulkan, in Minecraft's own options
+    // After clashFound, without looking again
+    Q_INVOKABLE void playAnyway(const QString &id, const QString &world, const QString &server);
+    Q_INVOKABLE void switchOff(const QString &id, const QString &file); // a mod
     Schematics *schematics() { return &m_schematics; }
     Stats *stats() { return &m_stats; }
     Servers *servers() { return &m_servers; }
@@ -172,13 +183,15 @@ signals:
     void sharedLogChanged();
     void gameShown(); // its window is about to be there
     void crashChanged(const QString &id);
+    // Some of its mods don't go together, so it wasn't started: [{ one, oneFile, other, otherFile }]
+    void clashFound(const QString &id, const QVariantList &pairs, const QString &world, const QString &server);
 
 private:
     struct Run {
         Installer *installer = nullptr;
         QProcess *process = nullptr;
         QElapsedTimer clock;
-        bool stopping = false, shown = false;
+        bool stopping = false, shown = false, sure = false; // sure: whether its mods go together or not
         QString world, server;
         QDateTime started;
         QString place = QStringLiteral("menu"); // see Discord::place
@@ -186,7 +199,8 @@ private:
     void put(const QString &key, const QVariant &value) { if (m_settings.value(key) != value) { m_settings.setValue(key, value); emit settingsChanged(); } }
     void tellDiscord();
     void explain(const QString &id, const QDateTime &since);
-    void prepare(const QString &id, bool verify, const QString &world = {}, const QString &server = {});
+    void prepare(const QString &id, bool verify, const QString &world = {}, const QString &server = {}, bool sure = false);
+    void signIn(const QString &id, const Installed &in);
     void launch(const QString &id, const Installed &in);
     void spawn(const QString &id, const Installed &in, const Accounts::Session &s);
     void ended(const QString &id, int code, bool crashed);
@@ -219,6 +233,7 @@ private:
     Accounts m_accounts;
     Servers m_servers;
     Skins m_skins;
+    Materials m_materials;
     Schematics m_schematics;
     Stats m_stats;
     QHash<QString, Run> m_runs;

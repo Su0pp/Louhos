@@ -27,6 +27,7 @@ class Content : public QAbstractListModel
     Q_PROPERTY(int updates READ updates NOTIFY updatesChanged) // how many have a newer version
     Q_PROPERTY(QVariantMap sorts READ sorts NOTIFY updatesChanged)
     Q_PROPERTY(bool busy READ busy NOTIFY loaded)
+    Q_PROPERTY(bool switches READ switches NOTIFY loaded) // whether things can be switched on and off here
 public:
     struct Item {
         QString file; // as on disk
@@ -36,6 +37,11 @@ public:
         bool details = false; // the index knows games and channel
         QStringList requires_;          // projects, as Modrinth has them
         QStringList needs, gives;       // mod ids, as the file itself says
+        struct Break { QString id; QStringList ranges; bool hard = true, maven = false; };
+        QVector<Break> breaks;          // mods it doesn't work with
+        QString own;                    // its version, as the file says
+        int oldest = 0, newest = 0;     // resource packs: the pack formats it's for
+        int place = -1;                 // resource packs that are on: 0 is on top
         bool locked = false, library = false;
         qint64 size = 0;
     };
@@ -54,6 +60,7 @@ public:
     QHash<QString, Update> updateList() const ; // by project, without the locked ones
     QString fileOf(const QString &project) const;
     bool busy() const { return m_busy; }
+    bool switches() const;
     QString instance() const { return m_instance; }
     void setInstance(const QString &id);
     QString kind() const { return m_kind; }
@@ -62,6 +69,7 @@ public:
     void setWorld(const QString &folder);
 
     Q_INVOKABLE void setEnabled(const QString &file, bool on);
+    Q_INVOKABLE void move(const QString &file, bool up); // among the resource packs that are on
     Q_INVOKABLE void remove(const QString &file); // to the Trash
     Q_INVOKABLE void addFiles(const QList<QUrl> &files);
     Q_INVOKABLE void openFolder();
@@ -88,6 +96,7 @@ private:
     void identify();
     void checkUpdates();
     void findSpare();
+    void findClashes();
     void learnLibraries();
     void post(const QString &path, const QJsonObject &body, const std::function<void(const QJsonObject &)> &then);
     QString dir() const;
@@ -100,6 +109,7 @@ private:
     QHash<QString, Update> m_updates;
     QString m_checked; // what the last look for updates was about
     QSet<QString> m_spare; // files
+    QHash<QString, QStringList> m_clash; // files, and the names of the mods they don't go with
     QSet<QString> m_learned; // instances
     QSet<QString> m_asked; // files Modrinth was already asked about
     QFileSystemWatcher m_watch;

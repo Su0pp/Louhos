@@ -45,6 +45,7 @@ ApplicationWindow {
         }
         function onNeedWindow() { if (!win.visible) { win.comeBack = false; win.show(); win.requestActivate() } }
         function onOpenInstance(id) { win.openInstance(id) }
+        function onClashFound(id, pairs, world, server) { clashDialog.start(id, pairs, world, server) }
         function onShowWindow() { win.comeBack = false; win.show(); win.raise(); win.requestActivate() }
         function onMessage(text, error, instanceId) {
             snack.target = instanceId
@@ -240,6 +241,7 @@ ApplicationWindow {
     Shortcut { sequence: "Escape"; enabled: win.page === "storage"; onActivated: win.page = "settings" }
     AskName { id: nameDialog }
     CopyDialog { id: copyDialog }
+    ClashDialog { id: clashDialog }
     ExportDialog { id: exportDialog }
     PackDialog { id: packDialog; onInstalling: win.home() }
     NewInstanceDialog { id: newDialog; onCreated: id => win.openInstance(id, "mod") }

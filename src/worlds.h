@@ -66,7 +66,9 @@ public:
 
     static World read(const QString &dir); // no name: not a world
     static QVariantMap readNbt(const QByteArray &data, bool *ok = nullptr, const QStringList &without = {}); // without: groups to pass over. Then a file cut short gives what came before
-    static QByteArray gunzip(const QString &file);
+    // The same with long lists of numbers in it, as they are in data. They point into it, so it has to stay around.
+    static QVariantMap readNbtRaw(const QByteArray &data, bool *ok, const QStringList &without);
+    static QByteArray gunzip(const QString &file, qsizetype most = 64 * 1024 * 1024);
     using Stop = std::shared_ptr<std::atomic<bool>>;
     static QString writeZip(const QString &dir, const QString &zip, const Stop &stop, const std::function<void(double)> &progress);
 

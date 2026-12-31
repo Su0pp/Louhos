@@ -1,4 +1,5 @@
 #include "shared.h"
+#include "options.h"
 #include "util.h"
 
 #include <QFile>
@@ -28,41 +29,12 @@ bool Shared::oldKeys(const QString &version)
 
 QString Shared::partOf(const QString &o)
 {
-    static const QSet<QString> own{ "version", "resourcePacks", "incompatibleResourcePacks", "lastServer", "fullscreen", "fullscreenResolution", "overrideWidth", "overrideHeight", "skin", "startedCleanly" };
+    static const QSet<QString> own{ "version", "resourcePacks", "incompatibleResourcePacks", "lastServer", "fullscreen", "fullscreenResolution", "overrideWidth", "overrideHeight", "skin", "startedCleanly",
+                                    "preferredGraphicsBackend", "graphicsApiPreference" }; // which one works depends on the mods
     static const QSet<QString> controls{ "mouseSensitivity", "invertYMouse", "invertXMouse", "mouseWheelSensitivity", "discrete_mouse_scroll", "rawMouseInput", "autoJump", "toggleCrouch",
                                          "toggleSprint", "toggleAttack", "toggleUse", "sprintWindow", "touchscreen", "allowCursorChanges" };
     if (own.contains(o)) return {};
     return o.startsWith(QLatin1String("key_")) || controls.contains(o) ? QStringLiteral("controls") : QStringLiteral("video");
-}
-
-namespace {
-struct Options {
-    QList<std::pair<QString, QString>> lines;
-    bool read(const QString &file)
-    {
-        QFile f(file);
-        if (!f.open(QIODevice::ReadOnly) || f.size() > 4 * 1024 * 1024) return false;
-        for (const QString &l : QString::fromUtf8(f.readAll()).split(u'\n')) {
-            const qsizetype c = l.indexOf(u':');
-            if (c > 0) lines << std::pair(l.left(c), l.mid(c + 1).remove(u'\r'));
-        }
-        return true;
-    }
-    QString value(const QString &key) const { for (const auto &l : lines) if (l.first == key) return l.second; return {}; }
-    bool set(const QString &key, const QString &value, bool add)
-    {
-        for (auto &l : lines)
-            if (l.first == key) { const bool other = l.second != value; l.second = value; return other; }
-        if (add) lines << std::pair(key, value);
-        return add;
-    }
-    bool write(const QString &file) const
-    {
-        QString out;
-        for (const auto &l : lines) out += l.first + u':' + l.second + u'\n';
-        return Util::writeFile(file, out.toUtf8());
-    }
-};
 }
 
 // What the instance had before it first got shared settings stays next to them.

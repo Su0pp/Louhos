@@ -1,7 +1,9 @@
 #include "content.h"
 #include "history.h"
 #include "instances.h"
+#include "modclash.h"
 #include "modrinth.h"
+#include "packorder.h"
 #include "util.h"
 
 #include <QCoreApplication>
@@ -83,7 +85,8 @@ QHash<int, QByteArray> Content::roleNames() const
 {
     return { { Qt::UserRole, "file" }, { Qt::UserRole + 1, "on" }, { Qt::UserRole + 2, "name" }, { Qt::UserRole + 3, "version" },
              { Qt::UserRole + 4, "icon" }, { Qt::UserRole + 5, "project" }, { Qt::UserRole + 6, "newer" }, { Qt::UserRole + 7, "fits" },
-             { Qt::UserRole + 8, "locked" }, { Qt::UserRole + 9, "spare" }, { Qt::UserRole + 10, "versionId" }, { Qt::UserRole + 11, "newerId" } };
+             { Qt::UserRole + 8, "locked" }, { Qt::UserRole + 9, "spare" }, { Qt::UserRole + 10, "versionId" }, { Qt::UserRole + 11, "newerId" },
+             { Qt::UserRole + 12, "place" }, { Qt::UserRole + 13, "clash" }, { Qt::UserRole + 14, "lowest" } };
 }
 
 QVariant Content::data(const QModelIndex &i, int role) const
@@ -102,8 +105,13 @@ QVariant Content::data(const QModelIndex &i, int role) const
     case 9: return m_spare.contains(x.file);
     case 10: return x.versionId;
     case 11: return m_updates.value(x.project).version;
+    case 12: return x.place;
+    case 13: return m_clash.value(x.file).join(QStringLiteral(", "));
+    case 14: return std::none_of(m_items.cbegin(), m_items.cend(), [&x](const Item &o) { return o.place > x.place; });
     case 7: {
         const Instance *in = m_store->find(m_instance);
+        if (in && m_kind == QLatin1String("resourcepack") && x.oldest > 0)
+            if (const int now = PackOrder::format(in->version); now > 0) return now >= x.oldest && now <= x.newest;
         if (!in || m_kind != QLatin1String("mod") || x.games.isEmpty()) return true;
         const QStringList mine = Modrinth::loadersFor(m_kind, in->loader);
         return x.games.contains(in->version)
@@ -135,13 +143,14 @@ bool Content::is(int row, const QString &what) const
     if (what == QLatin1String("locked")) return i.locked;
     if (what == QLatin1String("unknown")) return i.project.isEmpty();
     if (what == QLatin1String("spare")) return m_spare.contains(i.file);
+    if (what == QLatin1String("clash")) return m_clash.contains(i.file);
     return true;
 }
 
 QVariantMap Content::sorts() const
 {
     QVariantMap out;
-    for (const char *s : { "all", "on", "off", "newer", "locked", "unknown", "spare" }) {
+    for (const char *s : { "all", "on", "off", "newer", "locked", "unknown", "spare", "clash" }) {
         int n = 0;
         for (int r = 0; r < m_items.size(); ++r) n += is(r, QLatin1String(s));
         out.insert(QLatin1String(s), n);
@@ -293,6 +302,21 @@ Content::Item Content::read(const QString &path, const QString &kind)
     i.size = fi.size();
     const QString base = QFileInfo(plain(i.file)).completeBaseName();
     i.name = base;
+    if (kind == QLatin1String("resourcepack")) {
+        const QString about = QStringLiteral("pack.mcmeta");
+        QByteArray d;
+        if (!fi.isDir()) d = Util::readZip(path, { about }).value(about);
+        else if (QFile f(path + u'/' + about); f.open(QIODevice::ReadOnly)) d = f.read(1024 * 1024);
+        const QJsonObject p = QJsonDocument::fromJson(d).object().value(QLatin1String("pack")).toObject();
+        // One format, a few, or from one to another; since 1.21.9 each can also have a part after the comma.
+        const auto whole = [](const QJsonValue &v) { return v.isArray() ? v.toArray().at(0).toInt() : v.toInt(); };
+        const QJsonValue s = p.value(QLatin1String("supported_formats"));
+        i.oldest = i.newest = p.value(QLatin1String("pack_format")).toInt();
+        if (s.isArray()) { i.oldest = s.toArray().at(0).toInt(); i.newest = s.toArray().last().toInt(); }
+        else if (s.isObject()) { i.oldest = s.toObject().value(QLatin1String("min_inclusive")).toInt(); i.newest = s.toObject().value(QLatin1String("max_inclusive")).toInt(); }
+        if (p.contains(QLatin1String("min_format"))) { i.oldest = whole(p.value(QLatin1String("min_format"))); i.newest = whole(p.value(QLatin1String("max_format"))); }
+        return i;
+    }
     if (kind != QLatin1String("mod") || !fi.isFile()) return i;
 
     const QString fabric = QStringLiteral("fabric.mod.json"), quilt = QStringLiteral("quilt.mod.json"),
@@ -309,6 +333,15 @@ Content::Item Content::read(const QString &path, const QString &kind)
         i.version = o.value(QLatin1String("version")).toString();
         i.needs = o.value(QLatin1String("depends")).toObject().keys();
         for (const QJsonValue &p : o.value(QLatin1String("provides")).toArray()) i.gives << p.toString();
+        for (const char *how : { "breaks", "conflicts" }) {
+            const QJsonObject b = o.value(QLatin1String(how)).toObject();
+            for (auto it = b.begin(); it != b.end(); ++it) {
+                Item::Break x{ it.key(), {}, how[0] == 'b', false };
+                if (it.value().isArray()) for (const QJsonValue &r : it.value().toArray()) x.ranges << r.toString();
+                else x.ranges << it.value().toString();
+                i.breaks << x;
+            }
+        }
     } else if (z.contains(quilt)) {
         const QJsonObject o = QJsonDocument::fromJson(z.value(quilt)).object().value(QLatin1String("quilt_loader")).toObject();
         i.modId = o.value(QLatin1String("id")).toString();
@@ -316,14 +349,32 @@ Content::Item Content::read(const QString &path, const QString &kind)
         for (const QJsonValue &d : o.value(QLatin1String("depends")).toArray()) i.needs << (d.isString() ? d.toString() : d.toObject().value(QLatin1String("id")).toString()).section(u':', -1);
         for (const QJsonValue &p : o.value(QLatin1String("provides")).toArray()) i.gives << (p.isString() ? p.toString() : p.toObject().value(QLatin1String("id")).toString()).section(u':', -1);
         i.version = o.value(QLatin1String("version")).toString();
+        for (const QJsonValue &b : o.value(QLatin1String("breaks")).toArray()) {
+            const QJsonObject x = b.toObject();
+            const QJsonValue v = x.value(QLatin1String("versions"));
+            if (v.isObject()) continue; // rare, and too involved to be sure about
+            Item::Break y{ (b.isString() ? b.toString() : x.value(QLatin1String("id")).toString()).section(u':', -1), {}, true, false };
+            if (v.isArray()) for (const QJsonValue &r : v.toArray()) y.ranges << r.toString();
+            else y.ranges << v.toString(QStringLiteral("*"));
+            i.breaks << y;
+        }
     } else if (z.contains(neo) || z.contains(forge)) {
         const QString t = QString::fromUtf8(z.value(z.contains(neo) ? neo : forge));
         i.modId = toml(t, "modId");
         i.name = toml(t, "displayName");
         i.version = toml(t, "version");
         // [[dependencies.thismod]] followed by modId = "that". Also those it can do without: better one too many.
-        static const QRegularExpression dep(QStringLiteral("\\[\\[\\s*dependencies[^\\]]*\\]\\][^\\[]*?modId\\s*=\\s*[\"']([^\"']+)"));
-        for (auto it = dep.globalMatch(t); it.hasNext();) i.needs << it.next().captured(1);
+        // Except the ones it says it doesn't work with, in the same place.
+        static const QRegularExpression dep(QStringLiteral("^\\s*\\[\\[\\s*dependencies[^\\]]*\\]\\]"), QRegularExpression::MultilineOption), after(QStringLiteral("^\\s*\\["), QRegularExpression::MultilineOption);
+        const auto word = [](const QString &in, const char *k) { return QRegularExpression(QStringLiteral("(?:^|[\\s{,])%1\\s*=\\s*[\"']([^\"']*)[\"']").arg(QLatin1String(k)), QRegularExpression::MultilineOption).match(in).captured(1); };
+        for (auto it = dep.globalMatch(t); it.hasNext();) {
+            const auto m = it.next();
+            const qsizetype end = t.indexOf(after, m.capturedEnd());
+            const QString part = t.mid(m.capturedEnd(), end < 0 ? -1 : end - m.capturedEnd()), id = word(part, "modId"), type = word(part, "type").toLower();
+            if (id.isEmpty()) continue;
+            if (type == QLatin1String("incompatible") || type == QLatin1String("discouraged")) i.breaks << Item::Break{ id, { word(part, "versionRange") }, type == QLatin1String("incompatible"), true };
+            else i.needs << id;
+        }
         static const QRegularExpression own(QStringLiteral("\\[\\[\\s*mods\\s*\\]\\][^\\[]*?modId\\s*=\\s*[\"']([^\"']+)"));
         for (auto it = own.globalMatch(t); it.hasNext();) i.gives << it.next().captured(1);
     } else if (z.contains(old)) {
@@ -338,6 +389,7 @@ Content::Item Content::read(const QString &path, const QString &kind)
         i.version = re.match(QString::fromUtf8(z.value(manifest))).captured(1);
     }
     if (!i.modId.isEmpty()) i.gives << i.modId;
+    i.own = i.version;
     if (i.name.isEmpty()) i.name = i.modId.isEmpty() ? base : i.modId;
     return i;
 }
@@ -363,7 +415,7 @@ void Content::scan()
     m_busy = m_items.isEmpty();
     emit loaded();
     QPointer<Content> self(this);
-    QThreadPool::globalInstance()->start([self, gen, kind = m_kind, dir = dir(), place = place(), id = m_instance] {
+    QThreadPool::globalInstance()->start([self, gen, kind = m_kind, dir = dir(), place = place(), id = m_instance, can = switches()] {
         const QJsonObject idx = readIndex(id);
         QVector<Item> items;
         QStringList ids;
@@ -392,7 +444,13 @@ void Content::scan()
             if (i.enabled && !i.modId.isEmpty()) ids << i.modId;
             items << i;
         }
-        std::sort(items.begin(), items.end(), [](const Item &a, const Item &b) { return a.name.compare(b.name, Qt::CaseInsensitive) < 0; });
+        if (kind == QLatin1String("resourcepack") && can) {
+            const QStringList on = PackOrder::on(Util::path(QStringLiteral("instances/%1/minecraft").arg(id)));
+            QStringList there;
+            for (const QString &n : on) if (std::any_of(items.cbegin(), items.cend(), [&n](const Item &i) { return i.file == n; })) there << n;
+            for (Item &i : items) { i.place = int(there.indexOf(i.file)); i.enabled = i.place >= 0; }
+        }
+        std::sort(items.begin(), items.end(), [](const Item &a, const Item &b) { if (a.place != b.place) return a.place >= 0 && (b.place < 0 || a.place < b.place); return a.name.compare(b.name, Qt::CaseInsensitive) < 0; });
         QMetaObject::invokeMethod(qApp, [self, items, ids, gen, kind] {
             if (!self || self->m_gen != gen) return;
             if (kind == QLatin1String("mod")) self->m_modIds = ids;
@@ -409,6 +467,7 @@ void Content::scan()
             }
             self->m_busy = false;
             self->findSpare();
+            self->findClashes();
             if (!items.isEmpty()) emit self->dataChanged(self->QAbstractListModel::index(0), self->QAbstractListModel::index(int(items.size()) - 1));
             emit self->loaded();
             emit self->updatesChanged();
@@ -494,8 +553,42 @@ void Content::identify()
     });
 }
 
+bool Content::switches() const
+{
+    if (m_kind == QLatin1String("mod")) return true;
+    const Instance *i = m_store->find(m_instance);
+    return i && m_kind == QLatin1String("resourcepack") && PackOrder::can(i->version);
+}
+
+void Content::findClashes()
+{
+    m_clash.clear();
+    if (m_kind != QLatin1String("mod")) return;
+    for (const ModClash::Clash &c : ModClash::find(m_items)) {
+        m_clash[m_items.at(c.one).file] << m_items.at(c.other).name;
+        m_clash[m_items.at(c.other).file] << m_items.at(c.one).name;
+    }
+}
+
+void Content::move(const QString &file, bool up)
+{
+    const Instance *i = m_store->find(m_instance);
+    if (!i || m_kind != QLatin1String("resourcepack")) return;
+    if (i->state != QLatin1String("idle")) { emit message(tr("Close %1 first.").arg(i->name), true); return; } // Minecraft writes the same file when it closes
+    PackOrder::move(i->gameDir(), file, up);
+    scan();
+}
+
 void Content::setEnabled(const QString &file, bool on)
 {
+    if (m_kind == QLatin1String("resourcepack")) {
+        const Instance *i = m_store->find(m_instance);
+        if (!i) return;
+        if (i->state != QLatin1String("idle")) { emit message(tr("Close %1 first.").arg(i->name), true); return; }
+        if (!PackOrder::set(i->gameDir(), i->version, file, on)) emit message(tr("Minecraft's settings couldn't be written."), true);
+        scan();
+        return;
+    }
     const QString d = dir() + u'/', from = Util::safeJoin(dir(), file), to = d + plain(file) + (on ? QString() : Off);
     if (from.isEmpty() || from == to) return;
     if (QFileInfo::exists(to)) emit message(tr("There's already a file called %1.").arg(QFileInfo(to).fileName()), true);

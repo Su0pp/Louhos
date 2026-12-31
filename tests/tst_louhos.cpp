@@ -5,7 +5,10 @@
 #include "skinview.h"
 #include "crash.h"
 #include "shared.h"
+#include "modclash.h"
 #include "modhunt.h"
+#include "options.h"
+#include "packorder.h"
 #include "speed.h"
 #include "standin.h"
 #include <QBuffer>
@@ -1929,6 +1932,217 @@ private slots:
         QTRY_VERIFY(get("mine.litematic", 7).isValid());
         s->trash("../../instance.json");
         QVERIFY(QFileInfo::exists(from + "../../instance.json"));
+    }
+    void materials()
+    {
+        // Seven kinds take 3 bits, so blocks sit across two numbers. Sizes can go backwards.
+        const QVector<QPair<QByteArray, QVector<QPair<QByteArray, QByteArray>>>> kinds{ { "minecraft:air", {} }, { "minecraft:stone", {} }, { "minecraft:oak_door", { { "half", "lower" } } }, { "minecraft:oak_door", { { "half", "upper" } } },
+            { "minecraft:stone_slab", { { "type", "double" } } }, { "minecraft:redstone_wall_torch", { { "facing", "north" } } }, { "create:shaft", {} } };
+        const int blocks = 5 * 6 * 7;
+        QMap<int, int> want;
+        QVector<quint64> longs((blocks * 3 + 63) / 64, 0);
+        for (int i = 0; i < blocks; ++i) {
+            const quint64 id = quint64((i * 5 + i / 7) % 7);
+            ++want[int(id)];
+            const int bit = i * 3;
+            longs[bit / 64] |= id << (bit % 64);
+            if (bit % 64 > 61) longs[bit / 64 + 1] |= id >> (64 - bit % 64);
+        }
+        NbtOut o;
+        const auto palette = [&](const QByteArray &name) {
+            o.head(9, name); o.n(10, 1); o.n(kinds.size(), 4);
+            for (const auto &k : kinds) { o.text("Name", k.first); if (!k.second.isEmpty()) { o.head(10, "Properties"); for (const auto &p : k.second) o.text(p.first, p.second); o.n(0, 1); } o.n(0, 1); }
+        };
+        o.head(10, ""); o.head(10, "Regions"); o.head(10, "Main"); o.head(10, "Size"); o.number("x", -5, 3); o.number("y", 6, 3); o.number("z", -7, 3); o.n(0, 1);
+        palette("BlockStatePalette");
+        o.head(12, "BlockStates"); o.n(longs.size(), 4); for (const quint64 l : longs) o.n(qint64(l), 8);
+        o.n(0, 1); o.n(0, 1); o.n(0, 1);
+        const QString id = m_core->instances()->create("Material", "26.3", "release", 0, "red"), dir = m_core->instances()->find(id)->gameDir() + "/schematics/";
+        Util::writeFile(dir + "a.litematic", gz(o.d));
+        QString error;
+        const Materials::Counts got = Materials::read(dir + "a.litematic", &error);
+        QVERIFY2(error.isEmpty(), qPrintable(error));
+        QCOMPARE(got, (Materials::Counts{ { "stone", want[1] }, { "oak_door", want[2] }, { "stone_slab", want[4] * 2 }, { "redstone_torch", want[5] }, { "create:shaft", want[6] } }));
+
+        // WorldEdit's, with a number over 127, and its third version
+        for (const bool third : { false, true }) {
+            NbtOut s;
+            s.head(10, third ? "" : "Schematic");
+            if (third) { s.head(10, "Schematic"); s.head(10, "Blocks"); }
+            s.head(10, "Palette"); s.number("minecraft:dirt", 0, 3); s.number("minecraft:oak_stairs[facing=east,half=top]", 200, 3); s.n(0, 1);
+            s.head(7, third ? "Data" : "BlockData"); s.n(5, 4); for (int b : { 0, 0xc8, 0x01, 0, 0 }) s.n(b, 1);
+            for (int i = 0; i < (third ? 3 : 1); ++i) s.n(0, 1);
+            Util::writeFile(dir + "b.schem", gz(s.d));
+            QCOMPARE(Materials::read(dir + "b.schem", &error), (Materials::Counts{ { "dirt", 3 }, { "oak_stairs", 1 } }));
+        }
+        o = {};
+        o.head(10, ""); palette("palette"); o.head(9, "blocks"); o.n(10, 1); o.n(3, 4); for (int i : { 1, 1, 2 }) { o.number("state", i, 3); o.n(0, 1); } o.n(0, 1);
+        Util::writeFile(dir + "c.nbt", gz(o.d));
+        QCOMPARE(Materials::read(dir + "c.nbt", &error), (Materials::Counts{ { "stone", 2 }, { "oak_door", 1 } }));
+        QVERIFY(error.isEmpty());
+        Util::writeFile(dir + "bad.litematic", "nonsense");
+        QVERIFY(Materials::read(dir + "bad.litematic", &error).isEmpty() && !error.isEmpty());
+
+        const auto one = [](const QString &b, const QMap<QString, QString> &state = {}) { Materials::Counts c; Materials::item(b, state, 1, c); return c; };
+        QCOMPARE(one("minecraft:water", { { "level", "0" } }), (Materials::Counts{ { "water_bucket", 1 } }));
+        QVERIFY(one("minecraft:water", { { "level", "3" } }).isEmpty() && one("minecraft:piston_head").isEmpty() && one("minecraft:red_bed", { { "part", "head" } }).isEmpty());
+        QCOMPARE(one("minecraft:potted_poppy"), (Materials::Counts{ { "flower_pot", 1 }, { "poppy", 1 } }));
+        QCOMPARE(one("minecraft:red_candle_cake"), (Materials::Counts{ { "cake", 1 }, { "red_candle", 1 } }));
+        QCOMPARE(one("minecraft:kelp_plant"), (Materials::Counts{ { "kelp", 1 } }));
+        QCOMPARE(one("minecraft:cobblestone_wall"), (Materials::Counts{ { "cobblestone_wall", 1 } }));
+        QCOMPARE(one("minecraft:oak_wall_hanging_sign"), (Materials::Counts{ { "oak_hanging_sign", 1 } }));
+        QCOMPARE(one("minecraft:snow", { { "layers", "3" } }), (Materials::Counts{ { "snow", 3 } }));
+        QCOMPARE(Materials::amount(1728 * 2 + 64 + 5, 64), QString("2 shulker boxes + 1 stack + 5"));
+        QCOMPARE(Materials::amount(20, 16), QString("1 stack + 4"));
+
+        // Ticked off, and still so in a copy with another name
+        Materials *m = m_core->materials();
+        m->look(id, "a.litematic");
+        QTRY_VERIFY(!m->busy());
+        QCOMPARE(m->rows().size(), 5);
+        QVERIFY(m->rows().at(0).toMap()["count"].toInt() >= m->rows().at(1).toMap()["count"].toInt());
+        m->setDone("stone", true);
+        QVERIFY(QFile::copy(dir + "a.litematic", dir + "copy.litematic"));
+        m->look(id, "copy.litematic");
+        QTRY_VERIFY(!m->busy());
+        QCOMPARE(m->gathered(), 1);
+        QVERIFY(m->text().contains("[x] ") && m->text().startsWith("copy\n"));
+        m->clear();
+        QVERIFY(Util::readJson(Util::path("materials.json")).isEmpty());
+        m->look(id, "../../instance.json");
+        QVERIFY(!m->busy());
+        m->close();
+    }
+    void clashes()
+    {
+        using ModClash::matches;
+        for (const char *yes : { "*", ">=1.0 <2.0", "1.2.x", "~1.2", "^1.0", "1.2.3", "=1.2.3", "<= 1.2.3", ">1.2.3-beta.1" }) QVERIFY2(matches(yes, "1.2.3+mc26.3", false), yes);
+        for (const char *no : { "<1.2.3", ">1.2.3", "1.3.x", "~1.3", "^2.0", "1.2", ">=2.0 <1.0", "", "<1.2.3-" }) QVERIFY2(!matches(no, "1.2.3", false), no);
+        QVERIFY(!matches("<0.6.0-", "0.6.0-beta.1", false) && matches("<0.6.0", "0.6.0-beta.1", false));
+        QVERIFY(!matches("<2.0", "mc26.3-1.0", false) && matches("mc26.3-1.0", "mc26.3-1.0", false));
+        QVERIFY(matches("[1.0,2.0)", "1.5", true) && !matches("[1.0,2.0)", "2.0", true) && matches("(,1.0]", "0.4", true) && matches("[1.0]", "1.0", true) && !matches("[1.0]", "1.1", true)
+                && matches("[1,2),[3,4)", "3.5", true) && !matches("[1,2),[3,4)", "2.5", true) && matches("", "7", true) && matches("(1.0,)", "1.1", true) && !matches("(1.0,)", "1.0", true));
+
+        const QString id = m_core->instances()->create("Clashing", "26.3", "release", 0, "red", "fabric", "0.20.1"), mods = m_core->instances()->find(id)->gameDir() + "/mods/";
+        Util::writeFile(mods + "opti.jar", zip({ { "fabric.mod.json", StandIn::json({ { "id", "opti" }, { "name", "Opti" }, { "version", "1.0" }, { "breaks", O{ { "sod", "<0.7" }, { "absent", "*" } } }, { "conflicts", O{ { "mild", A{ ">=9", "*" } } } } }) } }));
+        Util::writeFile(mods + "sod.jar", zip({ { "fabric.mod.json", StandIn::json({ { "id", "sodium" }, { "provides", A{ "sod" } }, { "name", "Sod" }, { "version", "0.6.5" }, { "breaks", O{ { "opti", "*" } } } }) } }));
+        Util::writeFile(mods + "mild.jar", jar("mild"));
+        const auto found = ModClash::find(ModClash::read(mods));
+        QCOMPARE(found.size(), 2);
+        QCOMPARE(std::count_if(found.cbegin(), found.cend(), [](const auto &c) { return c.hard; }), 1);
+        const auto neo = Content::read([&] { Util::writeFile(m_dir.path() + "/neo.jar", zip({ { "META-INF/neoforge.mods.toml", "[[mods]]\nmodId=\"a\"\nversion=\"1\"\n[[dependencies.a]]\nmodId=\"bad\"\ntype = \"incompatible\"\nversionRange=\"[1,2)\"\n[[dependencies.a]]\n  modId='good'\n  type='required'\n  versionRange='[1,)'\n[[dependencies.a]]\nmodId=\"meh\"\ntype=\"discouraged\"\n" } })); return m_dir.path() + "/neo.jar"; }(), "mod");
+        QCOMPARE(neo.needs, QStringList("good"));
+        QCOMPARE(neo.breaks.size(), 2);
+        QVERIFY(neo.breaks.at(0).id == "bad" && neo.breaks.at(0).hard && neo.breaks.at(0).ranges == QStringList("[1,2)") && !neo.breaks.at(1).hard);
+
+        Content *c = m_core->content();
+        c->setInstance(id);
+        c->setKind("mod");
+        QTRY_COMPARE(c->sorts().value("clash").toInt(), 3);
+        // Not started, and nothing is left behind
+        QSignalSpy clash(m_core, &Core::clashFound), runs(m_core, &Core::runningChanged);
+        m_core->play(id);
+        QTRY_COMPARE(clash.size(), 1);
+        QCOMPARE(m_core->instances()->find(id)->state, QString("idle"));
+        QCOMPARE(runs.size(), 0);
+        const QVariantMap pair = clash.first().at(1).toList().at(0).toMap();
+        QCOMPARE(clash.first().at(1).toList().size(), 1); // the mild one doesn't stop anything
+        QCOMPARE(QStringList({ pair["one"].toString(), pair["other"].toString() }), QStringList({ "Opti", "Sod" }));
+        m_core->playAnyway(id, {}, {});
+        waitFor(id, "idle");
+        QCOMPARE(clash.size(), 1);
+        QVERIFY(runs.size() > 0);
+        m_core->switchOff(id, pair["oneFile"].toString());
+        playToEnd(id);
+        QCOMPARE(clash.size(), 1);
+        QTRY_COMPARE(c->sorts().value("clash").toInt(), 0);
+    }
+    void packOrder()
+    {
+        const QString id = m_core->instances()->create("Packs", "26.3", "release", 0, "red", "fabric", "0.20.1"), game = m_core->instances()->find(id)->gameDir(), packs = game + "/resourcepacks/";
+        const auto pack = [&](const QString &name, const O &about) { Util::writeFile(packs + name, zip({ { "pack.mcmeta", StandIn::json({ { "pack", about } }) } })); };
+        pack("A pack.zip", { { "pack_format", 34 } });
+        pack("b.zip", { { "pack_format", 15 }, { "supported_formats", A{ 15, 80 } } });
+        pack("c.zip", { { "min_format", A{ 70, 1 } }, { "max_format", 90 } });
+        Util::writeFile(packs + "folder/pack.mcmeta", StandIn::json({ { "pack", O{ { "pack_format", 75 } } } }));
+        Util::writeFile(game + "/options.txt", "version:4500\nresourcePacks:[\"vanilla\",\"file/b.zip\",\"fabric\",\"file/gone.zip\"]\nincompatibleResourcePacks:[]\nfov:0.5\n");
+        Content *c = m_core->content();
+        c->setInstance(id);
+        c->setKind("resourcepack");
+        const auto list = [c] { QStringList l; for (int r = 0; r < c->rowCount(); ++r) l << (c->data(c->index(r), Qt::UserRole + 1).toBool() ? "+" : "-") + c->data(c->index(r), Qt::UserRole).toString(); return l; };
+        const auto line = [&](const QString &k) { Options o; o.read(game + "/options.txt"); return o.value(k); };
+        QTRY_COMPARE(list(), QStringList({ "+b.zip", "-A pack.zip", "-c.zip", "-folder" }));
+        c->setEnabled("folder", true);
+        QTRY_COMPARE(list(), QStringList({ "+folder", "+b.zip", "-A pack.zip", "-c.zip" }));
+        c->setEnabled("A pack.zip", true);
+        QTRY_COMPARE(list().first(), QString("+A pack.zip"));
+        QCOMPARE(line("resourcePacks"), QString("[\"vanilla\",\"file/b.zip\",\"fabric\",\"file/gone.zip\",\"file/folder\",\"file/A pack.zip\"]"));
+        QCOMPARE(line("fov"), QString("0.5"));
+        c->move("A pack.zip", false);
+        QTRY_COMPARE(list(), QStringList({ "+folder", "+A pack.zip", "+b.zip", "-c.zip" }));
+        PackOrder::set(game, "26.3", "gone.zip", false);
+        c->move("b.zip", true); // over the one of a mod too
+        QTRY_COMPARE(list(), QStringList({ "+folder", "+b.zip", "+A pack.zip", "-c.zip" }));
+        QVERIFY(line("resourcePacks").startsWith("[\"vanilla\",\"file/A pack.zip\",\"fabric\",\"file/b.zip\""));
+        QVERIFY(!PackOrder::move(game, "folder", true));
+        PackOrder::rename(game, "b.zip", "b 2.zip");
+        QVERIFY(line("resourcePacks").contains("\"file/b 2.zip\""));
+        PackOrder::rename(game, "b 2.zip", "b.zip");
+        // The game says which packs fit. The others stay on only if Minecraft was told they may.
+        Util::writeFile(Util::path("versions/77.1/77.1.jar"), zip({ { "version.json", "{\"pack_version\":{\"resource_major\":75,\"resource_minor\":0,\"data_major\":90}}" } }));
+        QCOMPARE(PackOrder::format("77.1"), 75);
+        QCOMPARE(PackOrder::format("1.12.2"), 3);
+        QCOMPARE(PackOrder::format("88"), 0);
+        PackOrder::settle(game, "77.1");
+        QCOMPARE(line("incompatibleResourcePacks"), QString("[\"file/A pack.zip\"]"));
+        QCOMPARE(Content::read(packs + "c.zip", "resourcepack").oldest, 70);
+        c->setEnabled("A pack.zip", false);
+        PackOrder::settle(game, "77.1");
+        QCOMPARE(line("incompatibleResourcePacks"), QString("[]"));
+        // 1.12: only names. And before the first start there's no file yet.
+        const QString old = m_dir.path() + "/oldgame";
+        QVERIFY(PackOrder::set(old, "1.12.2", "x.zip", true) && PackOrder::set(old, "1.12.2", "y.zip", true));
+        QCOMPARE(PackOrder::on(old), QStringList({ "y.zip", "x.zip" }));
+        PackOrder::move(old, "x.zip", true);
+        QCOMPARE(PackOrder::on(old), QStringList({ "x.zip", "y.zip" }));
+        QVERIFY(!PackOrder::can("1.5.2") && !PackOrder::can("b1.7.3") && PackOrder::can("1.6.4") && PackOrder::can("26.4-snapshot-1"));
+        c->setKind("mod");
+    }
+    void graphicsAndLoader()
+    {
+        QVERIFY(Core::hasVulkan("26.2") && Core::hasVulkan("26.4-snapshot-1") && Core::hasVulkan("27.1") && !Core::hasVulkan("26.1.2") && !Core::hasVulkan("1.21.11") && !Core::hasVulkan("b1.7.3"));
+        const QString g = m_dir.path() + "/gfx";
+        const auto text = [&] { QFile f(g + "/options.txt"); return f.open(QIODevice::ReadOnly) ? f.readAll() : QByteArray(); };
+        Core::writeGraphics(g, "opengl");
+        QCOMPARE(text(), QByteArray("preferredGraphicsBackend:\"opengl\"\n"));
+        Util::writeFile(g + "/options.txt", "a:1\ngraphicsApiPreference:\"default\"\n");
+        Core::writeGraphics(g, "vulkan");
+        QCOMPARE(text(), QByteArray("a:1\ngraphicsApiPreference:\"prefer_vulkan\"\n"));
+        QCOMPARE(Shared::partOf("preferredGraphicsBackend"), QString());
+        // Written when it starts, for versions that have it
+        const QString id = "survival-world", options = m_core->instances()->find(id)->gameDir() + "/options.txt";
+        const auto now = [&] { Options o; o.read(options); return o.value("preferredGraphicsBackend"); };
+        playToEnd(id);
+        QCOMPARE(now(), QString());
+        m_core->setGraphics("vulkan");
+        playToEnd(id);
+        QCOMPARE(now(), QString("\"vulkan\""));
+        m_core->instances()->update(id, { { "graphics", "opengl" } });
+        playToEnd(id);
+        QCOMPARE(now(), QString("\"opengl\""));
+        m_core->instances()->update(id, { { "graphics", "" } });
+        m_core->setGraphics("game");
+
+        LoaderList *l = m_core->loaders();
+        m_net.files["/meta.quiltmc.org/v3/versions/loader/26.3"] = QJsonDocument(A{ O{ { "loader", O{ { "version", "0.31.0-beta.1" } } } }, O{ { "loader", O{ { "version", "0.30.0" } } } } }).toJson();
+        QSignalSpy known(l, &LoaderList::newestChanged);
+        QCOMPARE(l->newer("quilt", "26.3", "0.29.1"), QString());
+        QTRY_COMPARE(known.size(), 1);
+        QCOMPARE(l->newer("quilt", "26.3", "0.29.1"), QString("0.30.0"));
+        QCOMPARE(l->newer("quilt", "26.3", "0.30.0"), QString());
+        QCOMPARE(l->newer("quilt", "26.3", "0.31.0-beta.1"), QString());
+        QCOMPARE(l->newer("", "26.3", ""), QString());
+        QCOMPARE(m_net.hits.value("/meta.quiltmc.org/v3/versions/loader/26.3"), 1);
     }
     void huntLogic()
     {

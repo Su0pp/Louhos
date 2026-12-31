@@ -40,6 +40,11 @@ Item {
                 }
             }
             SettingRow {
+                title: qsTr("Graphics")
+                detail: qsTr("For Minecraft 26.2 and newer. ") + Format.graphicsNote(Core.graphics)
+                Segmented { options: [{ value: "game", text: qsTr("As in Minecraft") }, { value: "opengl", text: "OpenGL" }, { value: "vulkan", text: "Vulkan" }]; value: Core.graphics; onPicked: v => Core.graphics = v }
+            }
+            SettingRow {
                 readonly property bool there: Core.installed("gamemoderun")
                 title: "GameMode"
                 detail: there ? qsTr("Asks the system for full speed while Minecraft runs") : qsTr("Asks the system for full speed while Minecraft runs. Install GameMode first (the package is called gamemode).")

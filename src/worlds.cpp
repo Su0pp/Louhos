@@ -20,7 +20,7 @@
 
 // ---- level.dat
 
-QByteArray Worlds::gunzip(const QString &file)
+QByteArray Worlds::gunzip(const QString &file, qsizetype most)
 {
     QByteArray out;
     archive *a = archive_read_new();
@@ -30,7 +30,7 @@ QByteArray Worlds::gunzip(const QString &file)
     if (archive_read_open_filename(a, QFile::encodeName(file).constData(), 16384) == ARCHIVE_OK && archive_read_next_header(a, &e) == ARCHIVE_OK) {
         char buf[16384];
         la_ssize_t n;
-        while ((n = archive_read_data(a, buf, sizeof buf)) > 0 && out.size() < 64 * 1024 * 1024) out.append(buf, n);
+        while ((n = archive_read_data(a, buf, sizeof buf)) > 0 && out.size() < most) out.append(buf, n);
     }
     archive_read_free(a);
     return out;
@@ -42,6 +42,13 @@ struct Nbt {
     qsizetype at = 0;
     bool bad = false;
     QStringList without{};
+    bool raw = false;
+    QVariant list(qint64 bytes)
+    {
+        const qsizetype from = at;
+        skip(bytes);
+        return bad ? QVariant() : QVariant(QByteArray::fromRawData(d.constData() + from, qsizetype(bytes)));
+    }
     template<typename T> T num()
     {
         if (at + qsizetype(sizeof(T)) > d.size()) { bad = true; return {}; }
@@ -91,7 +98,7 @@ struct Nbt {
         case 4: return qlonglong(num<qint64>());
         case 5: skip(4); return {};
         case 6: skip(8); return {};
-        case 7: skip(num<qint32>()); return {};
+        case 7: if (raw) return list(num<qint32>()); skip(num<qint32>()); return {};
         case 8: return text();
         case 9: {
             const int t = num<qint8>();
@@ -114,13 +121,13 @@ struct Nbt {
             }
             return m;
         }
-        case 11: { // small ones can be a picture
+        case 11: if (raw) return list(qint64(num<qint32>()) * 4); { // small ones can be a picture
             const qint64 n = num<qint32>();
             const qsizetype from = at;
             skip(n * 4);
             return bad || n > 512 * 512 || without.isEmpty() ? QVariant() : QVariant(QByteArray(d.constData() + from, qsizetype(n * 4)));
         }
-        case 12: skip(qint64(num<qint32>()) * 8); return {};
+        case 12: if (raw) return list(qint64(num<qint32>()) * 8); skip(qint64(num<qint32>()) * 8); return {};
         }
         bad = true;
         return {};
@@ -137,6 +144,18 @@ QVariantMap Worlds::readNbt(const QByteArray &data, bool *ok, const QStringList 
     else n.bad = true;
     if (ok) *ok = !n.bad;
     return n.bad && without.isEmpty() ? QVariantMap() : m;
+}
+
+QVariantMap Worlds::readNbtRaw(const QByteArray &data, bool *ok, const QStringList &without)
+{
+    Nbt n{ data };
+    n.without = without;
+    n.raw = true;
+    QVariantMap m;
+    if (n.num<qint8>() == 10) { n.text(); m = n.value(10, 0).toMap(); }
+    else n.bad = true;
+    *ok = !n.bad;
+    return m;
 }
 
 Worlds::World Worlds::read(const QString &dir)

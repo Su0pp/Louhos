@@ -20,6 +20,7 @@ struct Instance {
     QString group;       // in the library
     QString share;       // game settings in common with others: controls,video,servers
     QString javaPath, javaArgs, wrapper;
+    QString graphics;           // game (as it's set there), opengl, vulkan; empty: as in Settings
     QString gameMode, mangoHud; // on, off; empty: as in Settings
     QString gpu;                // auto, or a card's slot; empty: as in Settings
     // Not saved
