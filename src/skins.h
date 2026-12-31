@@ -21,6 +21,10 @@ class Skins : public QAbstractListModel
     Q_PROPERTY(bool wornSlim READ wornSlim NOTIFY changed)
     Q_PROPERTY(QVariantList capes READ capes NOTIFY changed)  // { id, name, file, on }: only what the account owns
     Q_PROPERTY(QString cape READ cape NOTIFY changed)         // file of the one that's on
+    // Capes from OptiFine and the like. Only shown here; they're changed at those places. Off until asked for,
+    // because those places learn the player's name or ID.
+    Q_PROPERTY(bool elsewhere READ elsewhere WRITE setElsewhere NOTIFY changed)
+    Q_PROPERTY(QVariantList others READ others NOTIFY changed) // { name, page, state: looking/none/failed/has, file }
 public:
     Skins(QNetworkAccessManager *net, Accounts *accounts, QObject *parent = nullptr);
     int rowCount(const QModelIndex &p = {}) const override { return p.isValid() ? 0 : int(m_list.size()); }
@@ -34,8 +38,13 @@ public:
     bool wornSlim() const { return m_wornSlim; }
     QVariantList capes() const { return m_capes; }
     QString cape() const;
+    bool elsewhere() const { return m_elsewhere; }
+    void setElsewhere(bool on);
+    QVariantList others() const { return m_others; }
+    static QImage capeSheet(const QByteArray &png); // any place's cape, laid out like Minecraft's. Null: not a cape
 
     Q_INVOKABLE void look(bool again = false); // asks Minecraft what the account wears
+    Q_INVOKABLE void lookElsewhere(bool again = false);
     Q_INVOKABLE void pickFile();
     Q_INVOKABLE void add(const QList<QUrl> &files);
     Q_INVOKABLE void rename(const QString &file, const QString &name);
@@ -59,12 +68,17 @@ private:
     void ask(const QString &path, const Ask &how, const QString &done);
     void profile(const QJsonObject &o);
     void fetch(const QString &url, const std::function<void(const QByteArray &)> &then);
+    void download(const QUrl &url, const std::function<void(int status, const QByteArray &)> &then);
+    void other(const QString &name, const QString &state, const QString &file = {});
     void setError(const QString &e) { m_error = e; m_busy = false; m_wearing.clear(); tell(); }
 
     QNetworkAccessManager *m_net;
     Accounts *m_accounts;
     QList<Skin> m_list;
-    QVariantList m_capes;
+    QVariantList m_capes, m_others;
+    QString m_othersFor;
+    bool m_elsewhere = false;
+    int m_otherGen = 0;
     QString m_worn, m_error, m_wearing, m_for; // m_for: the account all this is about
     bool m_wornSlim = false, m_busy = false, m_known = false;
     int m_gen = 0;

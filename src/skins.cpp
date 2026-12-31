@@ -16,6 +16,8 @@
 static QString folder() { return Util::path(QStringLiteral("skins")); }
 static QString listFile() { return folder() + QStringLiteral("/skins.json"); }
 
+static QString otherFolder() { return folder() + QStringLiteral("/elsewhere"); }
+
 static QImage readPng(const QByteArray &d)
 {
     QBuffer b;
@@ -27,12 +29,15 @@ static QImage readPng(const QByteArray &d)
 
 Skins::Skins(QNetworkAccessManager *net, Accounts *accounts, QObject *parent) : QAbstractListModel(parent), m_net(net), m_accounts(accounts)
 {
-    for (const QJsonValue &v : Util::readJson(listFile()).value(QLatin1String("skins")).toArray()) {
+    const QJsonObject kept = Util::readJson(listFile());
+    m_elsewhere = kept.value(QLatin1String("elsewhere")).toBool();
+    for (const QJsonValue &v : kept.value(QLatin1String("skins")).toArray()) {
         const QJsonObject o = v.toObject();
         const QString f = Util::safeJoin(folder(), o.value(QLatin1String("file")).toString());
         if (!f.isEmpty() && QFileInfo::exists(f)) m_list << Skin{ f, o.value(QLatin1String("name")).toString(), o.value(QLatin1String("slim")).toBool(), o.value(QLatin1String("texture")).toString() };
     }
     connect(accounts, &Accounts::changed, this, [this] {
+        if (!m_othersFor.isEmpty() && m_accounts->current() != m_othersFor) lookElsewhere(true);
         if (m_accounts->current() == m_for) return;
         const bool again = m_known || m_busy;
         ++m_gen;
@@ -84,7 +89,7 @@ void Skins::saveList()
     QJsonArray a;
     for (const Skin &s : std::as_const(m_list)) a << QJsonObject{ { "file", QFileInfo(s.file).fileName() }, { "name", s.name }, { "slim", s.slim }, { "texture", s.texture } };
     QString error;
-    if (!Util::writeJson(listFile(), { { "skins", a } }, &error)) emit message(error, true);
+    if (!Util::writeJson(listFile(), { { "skins", a }, { "elsewhere", m_elsewhere } }, &error)) emit message(error, true);
 }
 
 // Named by what the picture looks like, so the same skin isn't there twice.
@@ -321,4 +326,116 @@ void Skins::wearCape(const QString &id)
         q.setHeader(QNetworkRequest::ContentTypeHeader, QStringLiteral("application/json"));
         return m_net->put(q, QJsonDocument(QJsonObject{ { "capeId", id } }).toJson(QJsonDocument::Compact));
     }, id.isEmpty() ? tr("The cape is off.") : tr("The cape is on."));
+}
+
+void Skins::setElsewhere(bool on)
+{
+    if (on == m_elsewhere) return;
+    m_elsewhere = on;
+    saveList();
+    lookElsewhere(true);
+}
+
+void Skins::other(const QString &name, const QString &state, const QString &file)
+{
+    for (QVariant &x : m_others) {
+        QVariantMap m = x.toMap();
+        if (m.value(QStringLiteral("name")) != name) continue;
+        m.insert(QStringLiteral("state"), state);
+        m.insert(QStringLiteral("file"), file);
+        x = m;
+    }
+    emit changed();
+}
+
+void Skins::download(const QUrl &url, const std::function<void(int, const QByteArray &)> &then)
+{
+    constexpr qint64 most = 8 * 1024 * 1024;
+    QNetworkReply *r = m_net->get(Util::request(url));
+    connect(r, &QNetworkReply::downloadProgress, r, [r](qint64 now, qint64 total) { if (now > most || total > most) r->abort(); });
+    connect(r, &QNetworkReply::finished, this, [r, then] {
+        r->deleteLater();
+        const int status = r->attribute(QNetworkRequest::HttpStatusCodeAttribute).toInt();
+        // A connection that broke off isn't an answer, whatever it began with.
+        const bool whole = r->error() == QNetworkReply::NoError || status >= 400;
+        then(whole ? status : 0, whole ? r->readAll() : QByteArray());
+    });
+}
+
+// Older capes are only as big as their picture (46x22), and moving ones have their pictures below each other.
+QImage Skins::capeSheet(const QByteArray &png)
+{
+    QBuffer b;
+    b.setData(png);
+    QImageReader r(&b, "PNG");
+    const QSize s = r.size();
+    if (s.width() < 22 || s.height() < 17 || s.width() > 4096 || qint64(s.width()) * s.height() > 32 * 1024 * 1024) return {};
+    QImage i = r.read().convertToFormat(QImage::Format_ARGB32);
+    if (i.isNull()) return {};
+    if (s.width() % 64 == 0 && s.height() >= s.width()) i = i.copy(0, 0, s.width(), s.width() / 2);
+    int w = 64;
+    while (w < i.width() || w / 2 < i.height()) w *= 2;
+    return i.width() == w && i.height() == w / 2 ? i : i.copy(0, 0, w, w / 2); // what's added is see-through
+}
+
+// LabyMod sends its own logo for players without a cape. The Capes mod knows it by the same four pixels.
+static bool isLabyLogo(const QImage &i)
+{
+    return i.pixel(0, 0) == 0xff305f81 && i.pixel(1, 0) == 0xff305f90 && i.pixel(2, 0) == 0xff305f90 && i.pixel(3, 0) == 0xff305f90;
+}
+
+void Skins::lookElsewhere(bool again)
+{
+    const QString id = m_accounts->current(), player = m_accounts->currentName();
+    if (!again && m_othersFor == id) return;
+    const int gen = ++m_otherGen;
+    m_othersFor = m_elsewhere ? id : QString();
+    m_others.clear();
+    QDir(otherFolder()).removeRecursively();
+    if (m_othersFor.isEmpty() || player.isEmpty()) { emit changed(); return; }
+
+    QString plain = id, dashed;
+    plain.remove(QLatin1Char('-'));
+    dashed = plain;
+    for (const int at : { 20, 16, 12, 8 }) if (dashed.size() > at) dashed.insert(at, QLatin1Char('-'));
+
+    // inside: where in the answer the picture's address is. Empty: the answer is the picture.
+    struct Place { QString name, page, url; QStringList inside; };
+    const QList<Place> places{
+        { QStringLiteral("OptiFine"), QStringLiteral("https://optifine.net/home"), QStringLiteral("http://s.optifine.net/capes/%1.png").arg(QString::fromLatin1(QUrl::toPercentEncoding(player))), {} },
+        { QStringLiteral("MinecraftCapes"), QStringLiteral("https://minecraftcapes.net"), QStringLiteral("https://api.minecraftcapes.net/profile/") + plain, { QStringLiteral("cape_url") } },
+        { QStringLiteral("LabyMod"), QStringLiteral("https://www.labymod.net"), QStringLiteral("https://dl.labymod.net/capes/") + dashed, {} },
+        { QStringLiteral("Cosmetica"), QStringLiteral("https://cosmetica.cc"), QStringLiteral("https://api.cosmetica.cc/users/%1/cape").arg(dashed), { QStringLiteral("cloak"), QStringLiteral("texture") } },
+    };
+    for (const Place &p : places) m_others << QVariantMap{ { "name", p.name }, { "page", p.page }, { "state", "looking" }, { "file", QString() } };
+    emit changed();
+    for (const Place &p : places) {
+        const auto picture = [this, gen, p](int status, const QByteArray &d) {
+            if (gen != m_otherGen) return;
+            if (status == 400 || status == 404 || status == 410 || (status >= 200 && status < 300 && d.isEmpty())) { other(p.name, QStringLiteral("none")); return; }
+            const QImage i = status >= 200 && status < 300 ? capeSheet(d) : QImage();
+            if (i.isNull()) { other(p.name, QStringLiteral("failed")); return; }
+            if (p.name == QLatin1String("LabyMod") && isLabyLogo(i)) { other(p.name, QStringLiteral("none")); return; }
+            QByteArray png;
+            QBuffer b(&png);
+            b.open(QIODevice::WriteOnly);
+            i.save(&b, "PNG");
+            const QString file = otherFolder() + QLatin1Char('/') + p.name + QLatin1Char('-') + QString::fromLatin1(QCryptographicHash::hash(png, QCryptographicHash::Sha1).toHex().left(12)) + QStringLiteral(".png");
+            const bool ok = Util::writeFile(file, png);
+            other(p.name, ok ? QStringLiteral("has") : QStringLiteral("failed"), ok ? file : QString());
+        };
+        if (p.inside.isEmpty()) { download(QUrl(p.url), picture); continue; }
+        download(QUrl(p.url), [this, gen, p, picture](int status, const QByteArray &d) {
+            if (gen != m_otherGen) return;
+            if (status < 200 || status >= 300) { picture(status, d); return; }
+            QJsonParseError bad;
+            QJsonValue v = QJsonDocument::fromJson(d, &bad).object();
+            for (const QString &k : p.inside) v = v.toObject().value(k);
+            if (bad.error != QJsonParseError::NoError) { other(p.name, QStringLiteral("failed")); return; }
+            const QUrl at(v.toString());
+            if (at.isEmpty()) other(p.name, QStringLiteral("none"));
+            else if (at.scheme() != QLatin1String("https")) other(p.name, QStringLiteral("failed"));
+            else download(at, picture);
+        });
+    }
 }

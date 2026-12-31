@@ -1464,6 +1464,49 @@ private slots:
         s->wearCape("");
         QTRY_VERIFY(how.startsWith("DELETE") && !s->busy());
         QVERIFY(s->error().isEmpty());
+        // Capes from other places: nobody is asked until that's switched on
+        m_net.files["/s.optifine.net/capes/Kaivaja.png"] = png(QImage(46, 22, QImage::Format_ARGB32));
+        QVERIFY(!s->elsewhere() && s->others().isEmpty());
+        s->lookElsewhere();
+        QCOMPARE(m_net.hits.value("/s.optifine.net/capes/Kaivaja.png"), 0);
+        QImage moving(128, 192, QImage::Format_ARGB32);
+        moving.fill(Qt::red);
+        { QPainter p(&moving); p.fillRect(0, 0, 128, 64, Qt::green); }
+        QByteArray asked;
+        QImage logo(64, 32, QImage::Format_ARGB32);
+        logo.fill(0xff305f90);
+        logo.setPixel(0, 0, 0xff305f81);
+        const auto state = [s](int i) { return s->others().at(i).toMap().value("state").toString(); };
+        const auto settled = [s] { for (const QVariant &v : s->others()) if (v.toMap().value("state") == "looking") return false; return s->others().size() == 4; };
+        m_net.handlers["/api.minecraftcapes.net/profile/abc123"] = [&](const QByteArray &h, const QByteArray &) { asked = h; return StandIn::Answer{ 200, StandIn::json({ { "animatedCape", true }, { "cape_url", "https://api.minecraftcapes.net/moving" } }) }; };
+        m_net.files["/api.minecraftcapes.net/moving"] = png(moving);
+        m_net.files["/dl.labymod.net/capes/abc123"] = png(logo);
+        m_net.handlers["/api.cosmetica.cc/users/abc123/cape"] = [](const QByteArray &, const QByteArray &) { return StandIn::Answer{ 503, "busy" }; };
+        s->setElsewhere(true);
+        QTRY_VERIFY(settled());
+        QCOMPARE(QStringList({ state(0), state(1), state(2), state(3) }), QStringList({ "has", "has", "none", "failed" }));
+        QVERIFY(!asked.isEmpty() && !asked.toLower().contains("authorization") && !asked.contains("secret"));
+        QCOMPARE(QImage(s->others().at(0).toMap().value("file").toString()).size(), QSize(64, 32));
+        const QImage frame(s->others().at(1).toMap().value("file").toString());
+        QCOMPARE(frame.size(), QSize(128, 64));
+        QCOMPARE(frame.pixelColor(127, 63), QColor(Qt::green)); // only the first of the pictures
+        QVERIFY(Util::readJson(Util::path("skins/skins.json")).value("elsewhere").toBool());
+        QCOMPARE(m_net.hits.value("/s.optifine.net/capes/Kaivaja.png"), 1);
+        s->lookElsewhere(); // known already
+        QCOMPARE(m_net.hits.value("/s.optifine.net/capes/Kaivaja.png"), 1);
+        // A real cape at LabyMod, none at MinecraftCapes, an address that isn't safe, and no cape at all
+        m_net.files["/dl.labymod.net/capes/abc123"] = cape;
+        m_net.files.remove("/s.optifine.net/capes/Kaivaja.png");
+        m_net.handlers["/api.minecraftcapes.net/profile/abc123"] = [](const QByteArray &, const QByteArray &) { return StandIn::Answer{ 200, "{\"cape_url\":null}" }; };
+        m_net.handlers["/api.cosmetica.cc/users/abc123/cape"] = [](const QByteArray &, const QByteArray &) { return StandIn::Answer{ 200, "{\"cloak\":{\"texture\":\"file:///etc/passwd\",\"frames\":1}}" }; };
+        s->lookElsewhere(true);
+        QTRY_VERIFY(settled());
+        QCOMPARE(QStringList({ state(0), state(1), state(2), state(3) }), QStringList({ "none", "none", "has", "failed" }));
+        QVERIFY(Skins::capeSheet(png(QImage(92, 44, QImage::Format_ARGB32))).size() == QSize(128, 64) && Skins::capeSheet("no picture").isNull() && Skins::capeSheet(png(QImage(8, 8, QImage::Format_ARGB32))).isNull());
+        s->setElsewhere(false);
+        QVERIFY(s->others().isEmpty() && !QFileInfo::exists(Util::path("skins/elsewhere")));
+        m_net.handlers.remove("/api.minecraftcapes.net/profile/abc123");
+        m_net.handlers.remove("/api.cosmetica.cc/users/abc123/cape");
         s->rename(mine, " Best ");
         QCOMPARE(Util::readJson(Util::path("skins/skins.json")).value("skins").toArray().at(1).toObject().value("name").toString(), QString("Best"));
         s->remove(mine);

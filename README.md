@@ -49,6 +49,7 @@ account that owns Minecraft: Java Edition. Without one, only Minecraft's own dem
 - Minecraft's own list of servers: who's online, how many players there are and how far away the server is; adding,
   changing and removing servers, and starting right on one (Minecraft 1.6 and newer)
 - A collection of skins with a preview that turns, putting one on, and choosing between the capes your account owns
+- Showing your capes from OptiFine, MinecraftCapes, LabyMod and Cosmetica next to them, if you switch that on
 - Screenshots, with a viewer
 - After a crash, what probably went wrong and a button that helps: finding a missing mod, switching off a broken one,
   changing the memory
@@ -110,6 +111,10 @@ The sign-in is kept in your desktop's keyring, or in a file only you can read if
 only to Microsoft, Xbox Live and Minecraft services. Louhos has no server of its own and collects no data. Mod
 searches, and the checksums of installed mods when looking for updates, go to Modrinth without your account. The faces of
 accounts come from their public skins at Mojang.
+Capes from other places are off until you switch them on, on the Skins page. OptiFine is then sent your player name, and
+MinecraftCapes, LabyMod and Cosmetica your player ID, each time you start Louhos and open that page. OptiFine's address has no
+encryption. Your sign-in isn't sent to any of them.
+
 Sharing a log sends it to [mclo.gs](https://mclo.gs), only after you confirm it, and anyone with the link can read it.
 What you're playing goes to the Discord app on your own computer; switch it off in Settings. The name you gave the
 instance is never sent, and neither are servers' bare IP addresses.

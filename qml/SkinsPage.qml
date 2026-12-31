@@ -13,7 +13,11 @@ Item {
     property string name
     property bool slim
     function choose(file, n, s) { chosen = file; name = n; slim = s }
-    onVisibleChanged: if (visible) skins.look()
+    // A cape from another place, tried on the figure
+    property string trying
+    readonly property var tried: skins.others.find(c => c.name === trying && c.file !== "")
+    function placesThat(state) { return skins.others.filter(c => c.state === state).map(c => c.name).join(", ") }
+    onVisibleChanged: if (visible) { skins.look(); skins.lookElsewhere() } else trying = ""
     Connections { target: root.skins; function onAdded(file) { root.chosen = file } }
 
     Label { id: heading; x: 28; y: 26; text: qsTr("Skins"); font.pixelSize: 28; font.weight: Font.Medium }
@@ -37,13 +41,15 @@ Item {
             anchors { left: parent.left; right: parent.right; top: parent.top; bottom: foot.top; margins: 16 }
             skin: root.chosen
             slim: root.slim
-            cape: root.skins.cape
+            cape: root.tried ? root.tried.file : root.skins.cape
             yaw: -25
             pitch: 8
+            Behavior on yaw { enabled: !turn.pressed; NumberAnimation { duration: 400; easing.type: Easing.OutCubic } }
             Accessible.role: Accessible.Graphic
             Accessible.name: root.name
         }
         MouseArea {
+            id: turn
             anchors.fill: figure
             enabled: root.chosen !== ""
             cursorShape: !enabled ? Qt.ArrowCursor : pressed ? Qt.ClosedHandCursor : Qt.OpenHandCursor
@@ -172,7 +178,7 @@ Item {
                     height: 160
                     label: qsTr("None")
                     worn: root.skins.cape === "" && !root.skins.capes.some(c => c.on)
-                    onClicked: if (!worn) root.skins.wearCape("")
+                    onClicked: { root.trying = ""; if (!worn) root.skins.wearCape("") }
                     Text { anchors.centerIn: parent; text: Icons.close; font.family: Theme.iconFont; font.pixelSize: 30; color: Theme.dark5 }
                 }
                 Repeater {
@@ -183,10 +189,60 @@ Item {
                         height: 160
                         label: modelData.name
                         worn: modelData.on
-                        onClicked: if (!worn) root.skins.wearCape(modelData.id)
+                        onClicked: { root.trying = ""; if (!worn) root.skins.wearCape(modelData.id) }
                         SkinView { anchors.fill: parent; capeOnly: true; cape: cape.modelData.file; yaw: 180 }
                     }
                 }
+            }
+            Item {
+                visible: root.signedIn
+                width: parent.width
+                height: about.y + about.height
+                Label { y: 12; text: qsTr("Capes from other places"); font.pixelSize: 18; font.weight: Font.Medium }
+                Switch_ { id: places; y: 10; anchors.right: parent.right; on: root.skins.elsewhere; Accessible.name: qsTr("Show capes from other places"); onToggled: root.skins.elsewhere = !root.skins.elsewhere }
+                IconButton { visible: root.skins.elsewhere; anchors { right: places.left; rightMargin: 6; verticalCenter: places.verticalCenter } icon: Icons.refresh; tip: qsTr("Look again"); onClicked: root.skins.lookElsewhere(true) }
+                Label {
+                    id: about
+                    y: 48
+                    width: parent.width
+                    wrapMode: Text.Wrap
+                    lineHeight: 1.2
+                    color: Theme.textVariant
+                    text: root.skins.elsewhere ? qsTr("Only players whose game has a mod for them see these. You change them on each place's own site.")
+                                               : qsTr("Looks for your cape at OptiFine, MinecraftCapes, LabyMod and Cosmetica. They're told your player name or ID to find it.")
+                }
+            }
+            Flow {
+                visible: root.skins.others.some(c => c.state === "has")
+                width: parent.width
+                spacing: 10
+                Repeater {
+                    model: root.skins.others.filter(c => c.state === "has")
+                    Card {
+                        id: place
+                        required property var modelData
+                        height: 160
+                        label: modelData.name
+                        picked: root.trying === modelData.name
+                        onClicked: {
+                            root.trying = picked ? "" : modelData.name
+                            figure.yaw = root.trying ? 155 : -25 // capes hang on the back
+                        }
+                        SkinView { anchors.fill: parent; capeOnly: true; cape: place.modelData.file; yaw: 180 }
+                        more: IconButton { icon: Icons.web; tip: qsTr("Open %1's site").arg(place.modelData.name); onClicked: Core.openUrl(place.modelData.page) }
+                    }
+                }
+            }
+            Label {
+                readonly property string looking: root.placesThat("looking")
+                readonly property string none: root.placesThat("none")
+                readonly property string failed: root.placesThat("failed")
+                visible: text !== ""
+                width: parent.width
+                wrapMode: Text.Wrap
+                lineHeight: 1.2
+                color: Theme.textVariant
+                text: [looking && qsTr("Looking at %1…").arg(looking), none && qsTr("No cape at %1.").arg(none), failed && qsTr("Couldn't get an answer from %1.").arg(failed)].filter(t => t).join("\n")
             }
         }
     }
