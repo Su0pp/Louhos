@@ -5,6 +5,11 @@ import Louhos
 Item {
     id: root
     signal opened(int row)
+    property string instanceId
+    property string seen // reading pictures takes long, so only once they're looked at
+    function look() { if (visible) seen = instanceId }
+    onVisibleChanged: look()
+    onInstanceIdChanged: look()
     readonly property var shots: Core.shots
     GridView {
         id: grid
@@ -17,7 +22,7 @@ Item {
         readonly property int columns: Math.max(2, Math.floor(width / 250))
         cellWidth: Math.floor(width / columns)
         cellHeight: Math.round((cellWidth - 10) * 9 / 16) + 10
-        model: root.shots
+        model: root.seen !== "" && root.seen === root.instanceId ? root.shots : null
         ScrollBar.vertical: ScrollBarM3 {}
         WheelScroller { flick: grid }
         delegate: Item {

@@ -5,7 +5,7 @@ import Louhos
 Item {
     id: root
     property string instanceId
-    property string tab: "mod" // mod, resourcepack, shader, datapack (from worlds), worlds, shots, log, settings
+    property string tab: "mod" // mod, resourcepack, shader, datapack (from worlds), worlds, servers, shots, log, settings
     readonly property bool mods: tab === "mod" && !!game.loader
     property string worldName // whose data packs are shown
     readonly property bool contentTab: ["mod", "resourcepack", "shader", "datapack"].includes(tab)
@@ -79,9 +79,9 @@ Item {
         height: 40
         Segmented {
             anchors.verticalCenter: parent.verticalCenter
-            compact: bar.width < 880
+            compact: bar.width < 950
             options: [{ value: "mod", text: qsTr("Mods"), icon: Icons.puzzle }, { value: "resourcepack", text: qsTr("Resource packs"), icon: Icons.brush }, { value: "shader", text: qsTr("Shaders"), icon: Icons.shader },
-                      { value: "worlds", text: qsTr("Worlds"), icon: Icons.world }, { value: "shots", text: qsTr("Screenshots"), icon: Icons.image }, { value: "log", text: qsTr("Log"), icon: Icons.logText }, { value: "settings", text: qsTr("Settings"), icon: Icons.settings }]
+                      { value: "worlds", text: qsTr("Worlds"), icon: Icons.world }, { value: "servers", text: qsTr("Servers"), icon: Icons.server }, { value: "shots", text: qsTr("Screenshots"), icon: Icons.image }, { value: "log", text: qsTr("Log"), icon: Icons.logText }, { value: "settings", text: qsTr("Settings"), icon: Icons.settings }]
             value: root.tab === "datapack" ? "worlds" : root.tab
             onPicked: v => root.tab = v
         }
@@ -89,12 +89,18 @@ Item {
             anchors.right: parent.right
             anchors.verticalCenter: parent.verticalCenter
             IconButton { visible: root.contentTab && root.tab !== "datapack"; enabled: root.idle; icon: Icons.undo; tip: qsTr("Undo changes"); onClicked: historyDialog.start(root.game) }
+            IconButton { visible: root.tab === "servers"; icon: Icons.refresh; tip: qsTr("Ask again"); onClicked: Core.servers.look() }
             IconButton { icon: Icons.folder; tip: qsTr("Open its folder"); onClicked: root.contentTab ? Core.content.openFolder() : root.tab === "worlds" ? Core.worlds.openFolder() : root.tab === "shots" ? Core.shots.openFolder() : Core.instances.openFolder(root.instanceId) }
             IconButton { visible: root.mods; enabled: root.idle; icon: Icons.speed; tip: qsTr("Add performance mods"); onClicked: Core.modrinth.addPerformance(root.instanceId) }
-            IconButton { visible: !root.contentTab; enabled: root.idle; icon: Icons.copy; tip: qsTr("Make a copy"); onClicked: root.copyWanted(root.instanceId) }
-            IconButton { visible: root.mods || root.tab === "settings"; icon: Icons.export_; tip: qsTr("Export as a modpack"); onClicked: root.exportWanted(root.instanceId) }
-            IconButton { enabled: root.idle; icon: Icons.repair; tip: qsTr("Check and repair files"); onClicked: Core.repair(root.instanceId) }
-            IconButton { enabled: root.idle; icon: Icons.trash; tip: qsTr("Move to Trash"); onClicked: root.deleteWanted(root.instanceId) }
+            IconButton { id: more; icon: Icons.more; tip: extras.opened ? "" : qsTr("More"); onClicked: extras.opened ? extras.close() : extras.at(more, more.width - extras.width, more.height + 4) }
+        }
+        PopMenu {
+            id: extras
+            parent: Overlay.overlay
+            closePolicy: Popup.CloseOnEscape | Popup.CloseOnPressOutside
+            rows: [{ text: qsTr("Make a copy"), icon: Icons.copy, value: "copy", off: !root.idle }, { text: qsTr("Export as a modpack"), icon: Icons.export_, value: "export" },
+                   { text: qsTr("Check and repair files"), icon: Icons.repair, value: "repair", off: !root.idle }, { line: true }, { text: qsTr("Move to Trash"), icon: Icons.trash, value: "trash", danger: true, off: !root.idle }]
+            onPicked: v => { if (v === "copy") root.copyWanted(root.instanceId); else if (v === "export") root.exportWanted(root.instanceId); else if (v === "repair") Core.repair(root.instanceId); else root.deleteWanted(root.instanceId) }
         }
     }
 
@@ -122,7 +128,13 @@ Item {
         onPacksWanted: (folder, name) => { root.worldName = name; Core.content.world = folder; root.tab = "datapack" }
         onTrashWanted: (folder, name) => { worldDialog.folder = folder; worldDialog.name = name; worldDialog.open() }
     }
+    ServersTab {
+        visible: root.tab === "servers"
+        anchors { left: tile.left; right: play.right; top: bar.bottom; topMargin: 12; bottom: parent.bottom }
+        game: root.game
+    }
     ShotsTab {
+        instanceId: root.instanceId
         visible: root.tab === "shots"
         anchors { left: tile.left; right: play.right; top: bar.bottom; topMargin: 12; bottom: parent.bottom }
         onOpened: row => viewer.start(row)

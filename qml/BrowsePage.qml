@@ -80,6 +80,7 @@ Item {
                 anchors { right: parent.right; rightMargin: 16; verticalCenter: parent.verticalCenter }
                 spacing: 4
                 IconButton { icon: Icons.web; tip: qsTr("Its page on Modrinth"); onClicked: root.store.openPage(row.project) }
+                IconButton { visible: !root.packs; enabled: row.progress !== "installing"; icon: Icons.tag; tip: qsTr("Pick a version"); onClicked: pickVersion.start(root.game.instanceId, root.kind, row.project, row.title, "", false) }
                 M3Button {
                     width: 116
                     enabled: row.progress === ""
@@ -109,4 +110,5 @@ Item {
         }
         M3Button { visible: root.store.error !== ""; anchors.horizontalCenter: parent.horizontalCenter; style: "tonal"; icon: Icons.refresh; text: qsTr("Try again"); onClicked: root.store.retry() }
     }
+    VersionsDialog { id: pickVersion }
 }

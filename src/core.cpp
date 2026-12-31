@@ -20,9 +20,10 @@ static const char ClientId[] = "70fbfa01-6e08-4e09-bda1-87feab3d8a0e";
 Core *Core::self = nullptr;
 
 Core::Core(QObject *parent)
-    : QObject(parent), m_versions(&m_net), m_loaders(&m_net), m_history(&m_instances), m_modCheck(&m_net, &m_instances), m_packExport(&m_net, &m_instances), m_modSets(&m_instances), m_storage(&m_instances),
+    : QObject(parent), m_versions(&m_net), m_loaders(&m_net), m_history(&m_instances), m_modCheck(&m_net, &m_instances), m_modVersions(&m_net, &m_instances), m_packExport(&m_net, &m_instances), m_modSets(&m_instances), m_storage(&m_instances),
       m_content(&m_net, &m_instances), m_modrinth(&m_net, &m_instances, &m_content), m_worlds(&m_instances), m_packs(&m_net, &m_instances, &m_loaders, &m_versions, &m_worlds),
-      m_accounts(&m_net, qEnvironmentVariable("LOUHOS_CLIENT_ID", QString::fromLatin1(ClientId)))
+      m_accounts(&m_net, qEnvironmentVariable("LOUHOS_CLIENT_ID", QString::fromLatin1(ClientId))),
+      m_servers(&m_instances), m_skins(&m_net, &m_accounts)
 {
     self = this;
     connect(&m_instances, &InstanceStore::failed, this, [this](const QString &m) { emit message(m, true, {}); });
@@ -30,6 +31,8 @@ Core::Core(QObject *parent)
     connect(&m_modrinth, &Modrinth::message, this, [this](const QString &t, bool e) { emit message(t, e, {}); });
     connect(&m_packs, &Packs::message, this, [this](const QString &t, bool e) { emit message(t, e, {}); });
     connect(&m_worlds, &Worlds::message, this, [this](const QString &t, bool e) { emit message(t, e, {}); });
+    connect(&m_servers, &Servers::message, this, [this](const QString &t, bool e) { emit message(t, e, {}); });
+    connect(&m_skins, &Skins::message, this, [this](const QString &t, bool e) { emit message(t, e, {}); });
     connect(&m_shots, &Shots::message, this, [this](const QString &t, bool e) { emit message(t, e, {}); });
     connect(&m_history, &History::message, this, [this](const QString &t, bool e) { emit message(t, e, {}); });
     connect(&m_history, &History::restored, this, [this](const QString &id) { if (id == m_content.instance()) m_content.refresh(); });
@@ -228,6 +231,7 @@ void Core::copyText(const QString &t) const { QGuiApplication::clipboard()->setT
 void Core::openDataFolder() const { QDir().mkpath(dataDir()); QDesktopServices::openUrl(QUrl::fromLocalFile(dataDir())); }
 
 void Core::play(const QString &id, const QString &world) { prepare(id, false, world); }
+void Core::join(const QString &id, const QString &server) { if (m_servers.usable(server)) prepare(id, false, {}, server.trimmed()); }
 void Core::repair(const QString &id) { prepare(id, true); }
 
 void Core::change(const QString &id, const QVariantMap &values, bool backup, bool bring)
@@ -309,13 +313,14 @@ void Core::shown(const QString &id)
     emit gameShown();
 }
 
-void Core::prepare(const QString &id, bool verify, const QString &world)
+void Core::prepare(const QString &id, bool verify, const QString &world, const QString &server)
 {
     const Instance *i = m_instances.find(id);
     if (!i || m_runs.contains(id) || i->state != QLatin1String("idle")) return;
     if (m_storage.cleaning()) { emit message(tr("Louhos is cleaning up. Try again in a moment."), true, {}); return; }
     Run run;
     run.world = world;
+    run.server = server;
     run.installer = new Installer(&m_net, this);
     m_runs.insert(id, run);
     m_instances.setState(id, QStringLiteral("preparing"), -1, tr("Getting ready"));
@@ -392,6 +397,7 @@ void Core::spawn(const QString &id, const Installed &in, const Accounts::Session
     l.clientId = s.clientId;
     l.xuid = s.xuid;
     l.world = m_runs.value(id).world;
+    l.server = m_runs.value(id).server;
     l.quickPlayLog = QStringLiteral("quickPlay/log.json"); // in the game's folder
     cmd << in.java;
     cmd += McVersion::arguments(in.version, l);
@@ -413,7 +419,13 @@ void Core::spawn(const QString &id, const Installed &in, const Accounts::Session
     p->setArguments(cmd);
     // Its own group, so Stop also reaches a game started through a wrapper.
     p->setChildProcessModifier([] { ::setpgid(0, 0); });
-    connect(p, &QProcess::readyRead, this, [this, id, p, log] {
+    // A few times a second is enough. Modpacks print thousands of lines while they load, and every
+    // change would have the window drawn again.
+    auto *soon = new QTimer(p);
+    soon->setSingleShot(true);
+    soon->setInterval(120);
+    connect(p, &QProcess::readyRead, soon, [soon] { if (!soon->isActive()) soon->start(); });
+    connect(soon, &QTimer::timeout, this, [this, id, p, log] {
         const QByteArray d = p->readAll();
         log->feed(d);
         // Said right before the window opens, by every version. With many mods that can take a minute.

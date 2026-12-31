@@ -141,6 +141,19 @@ void Accounts::fetchHeads()
     }
 }
 
+void Accounts::setFace(const QString &uuid, const QImage &skin)
+{
+    const QImage f = face(skin);
+    const bool still = std::any_of(m_list.cbegin(), m_list.cend(), [&](const Account &a) { return a.uuid == uuid; });
+    if (f.isNull() || !still) return;
+    const QString old = headOf(uuid), to = Util::path(QStringLiteral("accounts/%1-%2.png").arg(uuid, QString::number(QDateTime::currentMSecsSinceEpoch(), 36)));
+    if (!f.save(to, "PNG")) return;
+    if (!old.isEmpty() && old != to) QFile::remove(old);
+    for (int i = 0; i < m_list.size(); ++i)
+        if (m_list.at(i).uuid == uuid) emit dataChanged(index(i), index(i));
+    emit changed();
+}
+
 void Accounts::fetchHead(const QString &uuid)
 {
     QNetworkReply *r = m_net->get(Util::request(QUrl(QStringLiteral("https://sessionserver.mojang.com/session/minecraft/profile/") + uuid)));
@@ -157,15 +170,7 @@ void Accounts::fetchHead(const QString &uuid)
         QNetworkReply *p = m_net->get(Util::request(url));
         connect(p, &QNetworkReply::finished, this, [this, p, uuid] {
             p->deleteLater();
-            const QImage f = face(QImage::fromData(p->readAll()));
-            const bool still = std::any_of(m_list.cbegin(), m_list.cend(), [&](const Account &a) { return a.uuid == uuid; });
-            if (f.isNull() || !still) return;
-            const QString old = headOf(uuid), to = Util::path(QStringLiteral("accounts/%1-%2.png").arg(uuid, QString::number(QDateTime::currentMSecsSinceEpoch(), 36)));
-            if (!f.save(to, "PNG")) return;
-            if (!old.isEmpty() && old != to) QFile::remove(old);
-            for (int i = 0; i < m_list.size(); ++i)
-                if (m_list.at(i).uuid == uuid) emit dataChanged(index(i), index(i));
-            emit changed();
+            setFace(uuid, QImage::fromData(p->readAll()));
         });
     });
 }

@@ -1,15 +1,30 @@
 #pragma once
+#include <QCryptographicHash>
+#include <QDateTime>
+#include <QDir>
+#include <QFileInfo>
 #include <QImageReader>
 #include <QPainter>
 #include <QPainterPath>
 #include <QQuickAsyncImageProvider>
 #include <QRunnable>
+#include <QSaveFile>
+#include <QStandardPaths>
 #include <QThreadPool>
 #include <QUrl>
 
 // image://rounded/<percentage>/<path>: a local picture, scaled well and with round corners.
+// Big ones, like screenshots, are kept small in the cache: reading a whole one takes long.
 class RoundedPictures : public QQuickAsyncImageProvider
 {
+    static constexpr int Small = 640, Most = 1000;
+    static QString folder() { return QStandardPaths::writableLocation(QStandardPaths::CacheLocation) + QStringLiteral("/thumbnails"); }
+    static QString thumb(const QString &file)
+    {
+        const QFileInfo f(file);
+        const QString what = QStringLiteral("%1|%2|%3").arg(f.absoluteFilePath()).arg(f.size()).arg(f.lastModified().toMSecsSinceEpoch());
+        return folder() + u'/' + QString::fromLatin1(QCryptographicHash::hash(what.toUtf8(), QCryptographicHash::Sha1).toHex()) + QStringLiteral(".jpg");
+    }
     class Response : public QQuickImageResponse, public QRunnable
     {
     public:
@@ -22,7 +37,18 @@ class RoundedPictures : public QQuickAsyncImageProvider
             const QSize full = r.size();
             if (full.isValid() && m_size.isValid() && full.width() > m_size.width() * 2) // big ones: let the decoder help
                 r.setScaledSize(full.scaled(m_size * 2, Qt::KeepAspectRatioByExpanding));
-            const QImage img = r.read();
+            const bool big = full.isValid() && m_size.isValid() && m_size.width() <= Small && full.width() > Small * 1.5;
+            const QString kept = big ? thumb(r.fileName()) : QString();
+            QImage img;
+            if (big) img = QImage(kept);
+            if (img.isNull()) {
+                img = r.read();
+                if (big && !img.isNull() && !img.hasAlphaChannel()) {
+                    img = img.scaledToWidth(Small, Qt::SmoothTransformation);
+                    QSaveFile f(kept);
+                    if (QDir().mkpath(folder()) && f.open(QIODevice::WriteOnly) && img.save(&f, "JPG", 90)) f.commit();
+                }
+            }
             if (!img.isNull()) {
                 const QSize to = m_size.isValid() && !m_size.isEmpty() ? m_size : img.size();
                 // Pixel art stays sharp when it's made bigger.
@@ -48,7 +74,14 @@ class RoundedPictures : public QQuickAsyncImageProvider
         QImage m_out;
     };
 public:
-    RoundedPictures() { m_pool.setMaxThreadCount(4); }
+    RoundedPictures()
+    {
+        m_pool.setMaxThreadCount(2);
+        m_pool.start([] {
+            const QFileInfoList all = QDir(folder()).entryInfoList({ QStringLiteral("*.jpg") }, QDir::Files, QDir::Time);
+            for (int i = Most; i < all.size(); ++i) QFile::remove(all.at(i).absoluteFilePath());
+        });
+    }
     QQuickImageResponse *requestImageResponse(const QString &id, const QSize &size) override
     {
         auto *r = new Response(id, size);

@@ -208,6 +208,23 @@ void Modrinth::updateAll()
     if (!all.isEmpty()) updateTo(all);
 }
 
+void Modrinth::updateSome(const QStringList &projects)
+{
+    QHash<QString, QString> some;
+    const auto l = m_content->updateList();
+    for (const QString &p : projects) if (l.contains(p)) some.insert(p, l.value(p).version);
+    if (!some.isEmpty()) updateTo(some);
+}
+
+void Modrinth::use(const QString &instance, const QString &kind, const QString &project, const QString &version, bool lock)
+{
+    const JobPtr j = updateJob(instance, kind, { { project, version } });
+    if (!j) { emit message(tr("Others are being updated. Try again when that's done."), true); return; }
+    j->picked = true;
+    j->lock = lock;
+    step(j);
+}
+
 void Modrinth::addPerformance(const QString &instance)
 {
     const Instance *i = m_store->find(instance);
@@ -417,8 +434,17 @@ void Modrinth::place(const JobPtr &j, QJsonObject entries, const QString &title)
     for (const QJsonValue &e : std::as_const(entries))
         if (j->replacing.contains(e.toObject().value(QLatin1String("project")).toString())) one = e.toObject().value(QLatin1String("title")).toString();
     if (!j->following && j->world.isEmpty()) // that one was kept before the version changed
-        History::take(j->instance, !j->set.isEmpty() ? tr("Before adding performance mods") : j->replacing.isEmpty() ? tr("Before adding %1").arg(title)
+        History::take(j->instance, !j->set.isEmpty() ? tr("Before adding performance mods") : j->picked ? tr("Before changing the version of %1").arg(one) : j->replacing.isEmpty() ? tr("Before adding %1").arg(title)
                                  : j->replacing.size() == 1 ? tr("Before updating %1").arg(one) : tr("Before updating %1 at once").arg(j->replacing.size()));
+    // Being locked goes on from the old file to the new one.
+    QSet<QString> locked;
+    for (const QJsonValue &e : Content::readIndex(j->instance))
+        if (e.toObject().value(QLatin1String("locked")).toBool()) locked.insert(e.toObject().value(QLatin1String("project")).toString());
+    for (const QString &rel : entries.keys()) {
+        QJsonObject o = entries.value(rel).toObject();
+        const QString p = o.value(QLatin1String("project")).toString();
+        if (j->picked && j->replacing.contains(p) ? j->lock : locked.contains(p)) { o.insert(QLatin1String("locked"), true); entries.insert(rel, o); }
+    }
     const QString wrong = entries.isEmpty() ? QString() : moveIn(game, j->staging, entries, asked);
     Content::addToIndex(j->instance, entries);
     for (const QString &f : std::as_const(j->off)) {
@@ -445,6 +471,9 @@ void Modrinth::place(const JobPtr &j, QJsonObject entries, const QString &title)
     if (!j->replacing.isEmpty()) {
         const int n = int(j->replacing.size()), more = int(entries.size()) - n;
         QString text = n == 1 ? tr("%1 is up to date.").arg(one) : tr("%1 updated.").arg(n);
+        if (j->picked)
+            for (const QJsonValue &e : std::as_const(entries))
+                if (j->replacing.contains(e.toObject().value(QLatin1String("project")).toString())) text = tr("%1 %2 is installed.").arg(one, e.toObject().value(QLatin1String("number")).toString());
         if (more > 0) text += tr(" New ones they need: %1.").arg(more);
         end(j, {}, text);
         return;

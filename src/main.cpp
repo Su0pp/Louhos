@@ -10,6 +10,7 @@
 #include <QLocalSocket>
 #include <QQmlApplicationEngine>
 #include <QNetworkDiskCache>
+#include <QPalette>
 #include <QQmlNetworkAccessManagerFactory>
 #include <QQuickStyle>
 #include <QStandardPaths>
@@ -60,6 +61,9 @@ int main(int argc, char *argv[])
     QGuiApplication::setDesktopFileName(QStringLiteral("louhos"));
     // Closing the window while a game runs only hides it, so the playtime is still counted. See Main.qml.
     QGuiApplication::setQuitOnLastWindowClosed(false);
+    QPalette colours = app.palette(); // for links in changelogs, which don't listen to anything else
+    colours.setColor(QPalette::Link, QColor(0x7a, 0xa2, 0xf7));
+    app.setPalette(colours);
     QQuickStyle::setStyle(QStringLiteral("Basic"));
     app.setWindowIcon(QIcon::fromTheme(QStringLiteral("louhos"), QIcon(QStringLiteral(":/qt/qml/Louhos/data/icons/louhos.png"))));
 

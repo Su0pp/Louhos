@@ -28,6 +28,10 @@ account that owns Minecraft: Java Edition. Without one, only Minecraft's own dem
 - Turning mods off and on, removing them, and dropping in files of your own, which are looked up on Modrinth by checksum
 - Modpacks from Modrinth or from an `.mrpack` file, each as an instance of its own with the modpack's picture. Moving to
   another version of the modpack keeps the mods you added and the settings you changed
+- Any version of a mod, resource pack or shader, and keeping it there while the others are updated
+- What changed in new versions of mods and modpacks, as their makers wrote it, before you update
+- Searching the mods of an instance, and showing only those that are off, have an update, didn't come from Modrinth or
+  are libraries nothing needs any more
 - Updates for mods, resource packs and shaders, one at a time or all together. Replaced files go to the Trash, and mods
   that aren't made for the instance's Minecraft version are marked
 - A library with search, sorting and groups, and copies of instances, with or without their worlds
@@ -42,6 +46,9 @@ account that owns Minecraft: Java Edition. Without one, only Minecraft's own dem
   changing Minecraft version
 - Data packs from Modrinth for each world (Minecraft 1.13 and newer)
 - Exporting an instance as an `.mrpack`. Files on Modrinth go in as links, and you choose what else to put in
+- Minecraft's own list of servers: who's online, how many players there are and how far away the server is; adding,
+  changing and removing servers, and starting right on one (Minecraft 1.6 and newer)
+- A collection of skins with a preview that turns, putting one on, and choosing between the capes your account owns
 - Screenshots, with a viewer
 - After a crash, what probably went wrong and a button that helps: finding a missing mod, switching off a broken one,
   changing the memory
@@ -75,8 +82,11 @@ account that owns Minecraft: Java Edition. Without one, only Minecraft's own dem
 - [x] **8. Sharing:** exporting an instance as an `.mrpack`, data packs, searching the log and sharing it, showing what
       you play on Discord
 - [x] **9. NixOS:** a flake, with the Java and libraries Minecraft needs there
-- [ ] **10. Your player:** skins, the capes your account owns, and a server list with who's online
-- [ ] **11. Optimisation:** less work for the processor, starting with opening an instance
+- [x] **10. Optimisation:** less work for the processor when opening an instance and while a game runs
+- [x] **11. Your player:** skins, the capes your account owns, and a server list with who's online
+- [x] **12. More say over mods:** picking and keeping versions, reading what changed before updating, search and filters
+- [ ] **13. Trouble and speed:** finding the mod that breaks the game, switches for GameMode, MangoHud and the graphics card
+- [ ] **14. Looking back:** a page with playtime and Minecraft's own statistics, and a tab for schematics
 
 ## Starting an instance from elsewhere
 
@@ -103,6 +113,8 @@ accounts come from their public skins at Mojang.
 Sharing a log sends it to [mclo.gs](https://mclo.gs), only after you confirm it, and anyone with the link can read it.
 What you're playing goes to the Discord app on your own computer; switch it off in Settings. The name you gave the
 instance is never sent, and neither are servers' bare IP addresses.
+Opening an instance's Servers tab asks each server on the list how it's doing, as Minecraft's own list does, so those
+servers see your IP address.
 Signing out in Louhos deletes the sign-in from your computer. You can also remove Louhos' access at
 [account.live.com/consent/Manage](https://account.live.com/consent/Manage).
 

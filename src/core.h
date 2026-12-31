@@ -4,6 +4,7 @@
 #include "discord.h"
 #include "history.h"
 #include "modcheck.h"
+#include "modversions.h"
 #include "modsets.h"
 #include "gamelog.h"
 #include "installer.h"
@@ -12,7 +13,9 @@
 #include "modrinth.h"
 #include "packexport.h"
 #include "packs.h"
+#include "servers.h"
 #include "shots.h"
+#include "skins.h"
 #include "storage.h"
 #include "worlds.h"
 #include "versions.h"
@@ -36,6 +39,7 @@ class Core : public QObject
     Q_PROPERTY(Content *content READ content CONSTANT)
     Q_PROPERTY(History *history READ history CONSTANT)
     Q_PROPERTY(ModCheck *modCheck READ modCheck CONSTANT)
+    Q_PROPERTY(ModVersions *modVersions READ modVersions CONSTANT)
     Q_PROPERTY(PackExport *packExport READ packExport CONSTANT)
     Q_PROPERTY(bool discordOn READ discordOn WRITE setDiscordOn NOTIFY settingsChanged)
     Q_PROPERTY(bool discordServer READ discordServer WRITE setDiscordServer NOTIFY settingsChanged) // also says which server
@@ -50,6 +54,8 @@ class Core : public QObject
     Q_PROPERTY(Packs *packs READ packs CONSTANT)
     Q_PROPERTY(Worlds *worlds READ worlds CONSTANT)
     Q_PROPERTY(Shots *shots READ shots CONSTANT)
+    Q_PROPERTY(Servers *servers READ servers CONSTANT)
+    Q_PROPERTY(Skins *skins READ skins CONSTANT)
     Q_PROPERTY(Accounts *accounts READ accounts CONSTANT)
     Q_PROPERTY(int running READ running NOTIFY runningChanged) // games open right now, and backups after them
     Q_PROPERTY(int systemMemoryMb READ systemMemoryMb CONSTANT)
@@ -70,6 +76,7 @@ public:
     LoaderList *loaders() { return &m_loaders; }
     History *history() { return &m_history; }
     ModCheck *modCheck() { return &m_modCheck; }
+    ModVersions *modVersions() { return &m_modVersions; }
     PackExport *packExport() { return &m_packExport; }
     bool discordOn() const { return m_settings.value(QStringLiteral("discord/on"), true).toBool(); }
     void setDiscordOn(bool on);
@@ -101,6 +108,8 @@ public:
     Packs *packs() { return &m_packs; }
     Worlds *worlds() { return &m_worlds; }
     Shots *shots() { return &m_shots; }
+    Servers *servers() { return &m_servers; }
+    Skins *skins() { return &m_skins; }
     Accounts *accounts() { return &m_accounts; }
     int running() const;
     int systemMemoryMb() const;
@@ -116,6 +125,7 @@ public:
     QString appVersion() const { return QStringLiteral(LOUHOS_VERSION); }
 
     Q_INVOKABLE void play(const QString &id, const QString &world = {});
+    Q_INVOKABLE void join(const QString &id, const QString &server);
     // Changes version or mod loader, after backing up the worlds if asked to.
     // bring: its mods too, as modCheck found
     Q_INVOKABLE void change(const QString &id, const QVariantMap &values, bool backup, bool bring = false);
@@ -145,13 +155,13 @@ private:
         QProcess *process = nullptr;
         QElapsedTimer clock;
         bool stopping = false, shown = false;
-        QString world;
+        QString world, server;
         QDateTime started;
         QString place = QStringLiteral("menu"); // see Discord::place
     };
     void tellDiscord();
     void explain(const QString &id, const QDateTime &since);
-    void prepare(const QString &id, bool verify, const QString &world = {});
+    void prepare(const QString &id, bool verify, const QString &world = {}, const QString &server = {});
     void launch(const QString &id, const Installed &in);
     void spawn(const QString &id, const Installed &in, const Accounts::Session &s);
     void ended(const QString &id, int code, bool crashed);
@@ -165,6 +175,7 @@ private:
     LoaderList m_loaders;
     History m_history;
     ModCheck m_modCheck;
+    ModVersions m_modVersions;
     PackExport m_packExport;
     Discord m_discord;
     QHash<QString, std::pair<QString, QString>> m_packLooks; // modpack -> name and picture
@@ -180,6 +191,8 @@ private:
     QHash<QString, QVariantList> m_crashes;
     bool m_quiet = false;
     Accounts m_accounts;
+    Servers m_servers;
+    Skins m_skins;
     QHash<QString, Run> m_runs;
     QHash<QString, GameLog *> m_logs;
 };

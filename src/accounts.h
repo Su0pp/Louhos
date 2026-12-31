@@ -53,6 +53,7 @@ public:
 
     void fetchHeads(); // the player's face, from their skin
     static QImage face(const QImage &skin);
+    void setFace(const QString &uuid, const QImage &skin); // known already, no need to ask
 
 signals:
     void changed();

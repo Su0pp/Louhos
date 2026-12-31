@@ -24,6 +24,7 @@ class Worlds : public QAbstractListModel
     Q_PROPERTY(QString instance READ instance WRITE setInstance NOTIFY placeChanged)
     Q_PROPERTY(int count READ count NOTIFY loaded)
     Q_PROPERTY(bool busy READ busy NOTIFY loaded)
+    Q_PROPERTY(bool sizes MEMBER m_sizes WRITE setSizes NOTIFY loaded) // whether to add up how big they are, which takes reading every folder
     Q_PROPERTY(bool canOpen READ canOpen NOTIFY placeChanged) // Minecraft can be started right into a world
 public:
     struct World {
@@ -44,6 +45,7 @@ public:
     QString instance() const { return m_instance; }
     void setInstance(const QString &id);
     bool canOpen() const;
+    void setSizes(bool on);
 
     Q_INVOKABLE void refresh();
     Q_INVOKABLE void backup(const QString &folder);
@@ -80,7 +82,10 @@ private:
     // Runs work off the interface's thread while the instance shows what's going on.
     void run(const QString &id, const QString &text, const std::function<QString(const Stop &, const std::function<void(double, QString)> &)> &work,
              const std::function<void(const QString &error)> &then);
+    void measure();
     InstanceStore *m_store;
+    Stop m_measuring;
+    bool m_sizes = false;
     QString m_instance;
     QVector<World> m_list;
     QHash<QString, Stop> m_jobs;

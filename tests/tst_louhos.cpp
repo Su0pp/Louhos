@@ -1,6 +1,8 @@
 #include "core.h"
 #include "logview.h"
 #include "java.h"
+#include "contentview.h"
+#include "skinview.h"
 #include "crash.h"
 #include "shared.h"
 #include "standin.h"
@@ -562,6 +564,108 @@ private slots:
         QCOMPARE(c->data(c->index(0), Qt::UserRole + 7).toBool(), false); // Big Map lists 26.3
         m_core->instances()->update("modded", { { "version", "26.3" } });
         m_net.handlers.remove("/api.modrinth.com/v2/version_files/update");
+        m_net.handlers.remove("/api.modrinth.com/v2/version_files");
+    }
+
+    void modVersions()
+    {
+        // Goes on with "modded": Big Map 2 (off), Extra, and the API
+        ModVersions *v = m_core->modVersions();
+        Content *c = m_core->content();
+        Modrinth *m = m_core->modrinth();
+        const QString mods = m_core->instances()->find("modded")->gameDir() + "/mods/";
+        auto ver = [this](const char *id, const char *n, const char *type, const char *date, const char *game, const char *notes) {
+            const O f = m_net.add(QString("cdn.modrinth.com/Map-") + n + ".jar", zip({ { "fabric.mod.json", StandIn::json({ { "id", "map" }, { "name", "Map" }, { "version", n } }) } }));
+            return O{ { "id", id }, { "project_id", "Map" }, { "version_number", n }, { "name", "x" }, { "version_type", type }, { "date_published", date }, { "game_versions", A{ game } }, { "loaders", A{ "fabric" } }, { "changelog", notes }, { "dependencies", A{} },
+                      { "files", A{ O{ { "url", f.value("url") }, { "filename", QString("Map-") + n + ".jar" }, { "primary", true }, { "size", f.value("size") }, { "hashes", O{ { "sha1", f.value("sha1") } } } } } } };
+        };
+        const A all{ ver("Map1", "1", "release", "2026-01-01T00:00:00Z", "26.3", "one"), ver("Map3", "3", "release", "2026-03-01T00:00:00Z", "26.3", "## three"), ver("Map2", "2", "release", "2026-02-01T00:00:00Z", "26.3", ""), ver("Map4", "4", "beta", "2026-04-01T00:00:00Z", "26.4", "four") };
+        QByteArray asked, notes;
+        m_net.handlers["/api.modrinth.com/v2/project/Map/version"] = [&](const QByteArray &h, const QByteArray &) { asked = QByteArray::fromPercentEncoding(h.split('\n').first()); return StandIn::Answer{ 200, QJsonDocument(all).toJson() }; };
+        m_net.handlers["/api.modrinth.com/v2/versions"] = [&](const QByteArray &h, const QByteArray &) { notes = QByteArray::fromPercentEncoding(h.split('\n').first()); return StandIn::Answer{ 200, QJsonDocument(all).toJson() }; };
+        for (const QJsonValue &x : all) m_net.files["/api.modrinth.com/v2/version/" + x.toObject().value("id").toString()] = StandIn::json(x.toObject());
+        c->setInstance("modded");
+        c->setKind("mod");
+        QTRY_COMPARE(c->count(), 3);
+        v->look("modded", "mod", "Map");
+        QVERIFY(v->busy());
+        QTRY_COMPARE(v->list().size(), 4);
+        QVERIFY2(asked.contains("loaders=[\"fabric\"]") && !asked.contains("game_versions"), asked);
+        QStringList order;
+        for (const QVariant &x : v->list()) order << x.toMap().value("id").toString() + (x.toMap().value("fits").toBool() ? "" : "!");
+        QCOMPARE(order, QStringList({ "Map4!", "Map3", "Map2", "Map1" }));
+        v->read({ "Map3", "Map2" });
+        QTRY_VERIFY(!v->reading());
+        QVERIFY2(notes.contains("[\"Map3\",\"Map2\"]"), notes);
+        QVERIFY2(v->notes().contains("### 3, 1 Mar 2026") && v->notes().contains("**three**") && v->notes().contains("didn't write"), qPrintable(v->notes()));
+
+        const QString t = ModVersions::tidy("# Big\r\n![a](http://x/y.png)[![b](c)](d) <img src=x onerror=y>text<br>next <https://a.example/b>\nUnder\n-----\n`a < b` <script>bad <unfinished\n\n\n\nend");
+        QVERIFY2(!t.contains("png") && !t.contains("<img") && !t.contains("<script") && !t.contains("<unf") && t.contains("**Big**") && t.contains("**Under**") && t.contains("https://a.example/b") && t.contains("a < b") && !t.contains("\n\n\n"), qPrintable(t));
+
+        // An older one, kept: it stays off as it was, and updates leave it alone
+        QSignalSpy msg(m_core, &Core::message);
+        m->use("modded", "mod", "Map", "Map1", true);
+        QTRY_COMPARE(msg.size(), 1);
+        QCOMPARE(msg.first().first().toString(), QString("Big Map 1 is installed."));
+        QTRY_VERIFY(QFileInfo::exists(mods + "Map-1.jar.disabled") && !QFileInfo::exists(mods + "Map-2.jar.disabled"));
+        const QString sha = StandIn::sha1(m_net.files.value("/cdn.modrinth.com/Map-1.jar"));
+        m_net.handlers["/api.modrinth.com/v2/version_files/update"] = [&](const QByteArray &, const QByteArray &) { return StandIn::Answer{ 200, StandIn::json({ { sha, all.at(1).toObject() } }) }; };
+        c->setKind("shader");
+        c->setKind("mod");
+        auto row = [c](const QString &name) { for (int i = 0; i < c->count(); ++i) if (c->data(c->index(i), Qt::UserRole + 2).toString() == name) return i; return -1; };
+        QTRY_COMPARE(c->sorts().value("newer").toInt(), 1);
+        QCOMPARE(c->updates(), 0);
+        QVERIFY(c->data(c->index(row("Big Map")), Qt::UserRole + 8).toBool());
+        msg.clear();
+        m->updateAll();
+        m->updateSome({ "Map" });
+        QTest::qWait(50);
+        QVERIFY(msg.isEmpty() && !m->updating());
+        c->setLocked("Map", false);
+        QCOMPARE(c->updates(), 1);
+        QVERIFY(!Content::readIndex("modded").value("mods/Map-1.jar").toObject().contains("locked"));
+        c->setLocked("Map", true);
+        // Moved on by hand it's still kept, unless said otherwise
+        msg.clear();
+        m->use("modded", "mod", "Map", "Map2", true);
+        QTRY_COMPARE(msg.size(), 1);
+        QTRY_VERIFY(Content::readIndex("modded").value("mods/Map-2.jar").toObject().value("locked").toBool());
+        msg.clear();
+        m->use("modded", "mod", "Map", "Map3", false);
+        QTRY_COMPARE(msg.size(), 1);
+        QTRY_COMPARE(c->count(), 3);
+        QVERIFY(!Content::readIndex("modded").value("mods/Map-3.jar").toObject().contains("locked"));
+
+        // Searching and sorting out. Libraries that nothing asks for any more, by project or by mod id
+        QJsonObject idx = Content::readIndex("modded");
+        for (const QString &k : idx.keys()) { QJsonObject o = idx.value(k).toObject(); o.remove("library"); o.insert("requires", A{}); idx.insert(k, o); }
+        Util::writeJson(Content::indexFile("modded"), idx);
+        m_net.files["/api.modrinth.com/v2/projects"] = QJsonDocument(A{ O{ { "id", "Extra" }, { "categories", A{ "library" } } }, O{ { "id", "API" }, { "categories", A{ "library", "utility" } } }, O{ { "id", "Map" }, { "categories", A{ "adventure" } } } }).toJson();
+        Util::writeFile(mods + "mine.jar", zip({ { "fabric.mod.json", StandIn::json({ { "id", "mine" }, { "name", "Mine" }, { "version", "1" }, { "depends", O{ { "api", "*" }, { "fabricloader", "*" } } } }) } }));
+        c->setInstance({});
+        c->setInstance("modded");
+        QTRY_COMPARE(c->count(), 4);
+        QTRY_COMPARE(c->sorts().value("spare").toInt(), 1);
+        ContentView view;
+        view.of(c);
+        QCOMPARE(view.count(), 4);
+        view.setShow("spare");
+        QCOMPARE(view.count(), 1);
+        QCOMPARE(view.data(view.index(0, 0), Qt::UserRole + 2).toString(), QString("Extra"));
+        view.setShow("off");
+        QCOMPARE(view.count(), 1);
+        view.setShow("all");
+        view.setWords("BIG ma");
+        QCOMPARE(view.count(), 1);
+        QFile::remove(mods + "mine.jar");
+        QTRY_COMPARE(c->sorts().value("spare").toInt(), 2); // nothing needs the API any more either
+        QCOMPARE(view.count(), 1);
+        // The needs of other loaders' mods
+        Util::writeFile(m_dir.path() + "/f.jar", zip({ { "META-INF/mods.toml", "[[mods]]\nmodId=\"a\"\ndisplayName=\"A\"\nversion=\"1\"\n[[dependencies.a]]\n    modId=\"forge\"\n    mandatory=true\n[[dependencies.a]]\nmodId='geckolib'\n" } }));
+        const auto f = Content::read(m_dir.path() + "/f.jar", "mod");
+        QCOMPARE(f.needs, QStringList({ "forge", "geckolib" }));
+        QCOMPARE(f.gives.at(0), QString("a"));
+        for (const char *h : { "/api.modrinth.com/v2/project/Map/version", "/api.modrinth.com/v2/versions", "/api.modrinth.com/v2/version_files/update" }) m_net.handlers.remove(h);
     }
 
     static QStringList tree(const QString &dir)
@@ -964,6 +1068,20 @@ private slots:
         QVERIFY(!McVersion::arguments(v, l).contains("--quickPlaySingleplayer"));
         l.world = "My ${auth_uuid} world";
         QCOMPARE(McVersion::arguments(v, l).last(), QString("My ${auth_uuid} world"));
+        // A server: the new way where the version knows it, the old way otherwise
+        l.world.clear();
+        l.server = "play.example.net:25570";
+        QStringList a = McVersion::arguments(v, l);
+        QVERIFY(!a.contains("--quickPlaySingleplayer"));
+        QCOMPARE(a.mid(a.size() - 4), QStringList({ "--server", "play.example.net", "--port", "25570" }));
+        l.server = "[::1]";
+        a = McVersion::arguments(v, l);
+        QCOMPARE(a.mid(a.size() - 4), QStringList({ "--server", "::1", "--port", "25565" }));
+        const O n{ { "id", "x" }, { "mainClass", "M" }, { "arguments", O{ { "jvm", A{} }, { "game", A{ O{ { "rules", A{ O{ { "action", "allow" }, { "features", O{ { "is_quick_play_multiplayer", true } } } } } },
+                   { "value", A{ "--quickPlayMultiplayer", "${quickPlayMultiplayer}" } } } } } } } };
+        a = McVersion::arguments(n, l);
+        QCOMPARE(a.mid(a.size() - 2), QStringList({ "--quickPlayMultiplayer", "[::1]" }));
+        QVERIFY(!a.contains("--server"));
     }
 
     void crashes_data()
@@ -1256,6 +1374,227 @@ private slots:
         a->fetchHeads();
         QTRY_VERIFY(!a->currentHead().isEmpty());
         QCOMPARE(QImage(a->currentHead()).size(), QSize(128, 128));
+    }
+
+    void skins()
+    {
+        auto png = [](const QImage &i) { QByteArray d; QBuffer b(&d); i.save(&b, "PNG"); return d; };
+        auto skin = [](QColor c, int h = 64) { QImage i(64, h, QImage::Format_ARGB32); i.fill(Qt::transparent); QPainter p(&i); p.fillRect(0, 0, 32, 16, c); p.fillRect(0, 16, 56, 16, c); if (h == 64) p.fillRect(16, 48, 32, 16, c); return i; };
+        QImage slim = skin(Qt::blue);
+        for (int y = 16; y < 32; ++y) for (int x = 54; x < 56; ++x) slim.setPixel(x, y, 0);
+        QVERIFY(SkinView::looksSlim(slim) && !SkinView::looksSlim(skin(Qt::red)));
+        // The old format: the left leg is the right one, mirrored
+        QImage old = skin(Qt::gray, 32);
+        old.setPixelColor(4, 20, Qt::green); // front of the right leg, at its outer edge
+        const QImage now = SkinView::modern(old);
+        QCOMPARE(now.size(), QSize(64, 64));
+        QCOMPARE(now.pixelColor(23, 52), QColor(Qt::green));
+        QVERIFY(SkinView::modern(QImage(32, 32, QImage::Format_ARGB32)).isNull());
+        // Front, back, and nothing without a skin
+        QImage two = skin(Qt::red);
+        { QPainter p(&two); p.fillRect(24, 8, 8, 8, Qt::blue); }
+        const QSize size(190, 350);
+        const QPoint head(95, 55);
+        QCOMPARE(SkinView::draw(SkinView::modern(two), {}, false, 0, 0, size).pixelColor(head), QColor(Qt::red));
+        const QColor back = SkinView::draw(SkinView::modern(two), {}, false, 180, 0, size).pixelColor(head);
+        QVERIFY(back.blue() > 200 && back.red() < 10);
+        QCOMPARE(SkinView::draw({}, {}, false, 0, 0, size).pixelColor(head).alpha(), 0);
+
+        // The account: wears one, owns two capes
+        const QByteArray first = png(skin(Qt::darkRed)), cape = png(QImage(64, 32, QImage::Format_ARGB32));
+        m_net.files["/textures.minecraft.net/texture/first"] = first;
+        m_net.files["/textures.minecraft.net/texture/cape"] = cape;
+        O me{ { "id", "abc123" }, { "name", "Kaivaja" }, { "skins", A{ O{ { "state", "INACTIVE" }, { "url", "http://textures.minecraft.net/texture/none" } }, O{ { "state", "ACTIVE" }, { "variant", "CLASSIC" }, { "url", "http://textures.minecraft.net/texture/first" } } } },
+              { "capes", A{ O{ { "id", "c1" }, { "state", "INACTIVE" }, { "alias", "Migrator" }, { "url", "http://textures.minecraft.net/texture/cape" } }, O{ { "id", "c2" }, { "state", "INACTIVE" }, { "alias", "Elsewhere" }, { "url", "https://example.com/cape" } } } } };
+        QByteArray sent, how, capeSent;
+        signInServices();
+        m_expires = 86400;
+        m_core->accounts()->signIn(false);
+        browser("code=x&state=" + stateOf());
+        QTRY_VERIFY(!m_core->accounts()->signingIn());
+        m_net.handlers["/api.minecraftservices.com/minecraft/profile"] = [&](const QByteArray &h, const QByteArray &) { return h.contains("Bearer minecraft-token-secret") ? StandIn::Answer{ 200, StandIn::json(me) } : StandIn::Answer{ 401, {} }; };
+        m_net.handlers["/api.minecraftservices.com/minecraft/profile/skins"] = [&](const QByteArray &h, const QByteArray &b) {
+            how = h; sent = b;
+            me["skins"] = A{ O{ { "state", "ACTIVE" }, { "variant", b.contains("slim") ? "SLIM" : "CLASSIC" }, { "url", "http://textures.minecraft.net/texture/second" } } };
+            return StandIn::Answer{ 200, StandIn::json(me) };
+        };
+        m_net.handlers["/api.minecraftservices.com/minecraft/profile/capes/active"] = [&](const QByteArray &h, const QByteArray &b) {
+            how = h; capeSent = b;
+            return h.startsWith("PUT") ? StandIn::Answer{ 400, StandIn::json({ { "errorMessage", "profile does not own cape" } }) } : StandIn::Answer{ 200, StandIn::json(me) };
+        };
+        Skins *s = m_core->skins();
+        QSignalSpy msg(m_core, &Core::message), added(s, &Skins::added);
+        const QString file = m_dir.path() + "/My_new_skin.png", bad = m_dir.path() + "/photo.png";
+        Util::writeFile(file, png(slim));
+        Util::writeFile(bad, png(QImage(100, 100, QImage::Format_RGB32)));
+        s->add({ QUrl::fromLocalFile(bad) });
+        QCOMPARE(msg.size(), 1);
+        s->add({ QUrl::fromLocalFile(file), QUrl::fromLocalFile(file) }); // twice: still one
+        QCOMPARE(s->count(), 1);
+        const QString mine = added.first().first().toString();
+        QCOMPARE(s->data(s->index(0), Qt::UserRole + 1).toString(), QString("My new skin"));
+        QVERIFY(s->data(s->index(0), Qt::UserRole + 2).toBool());
+        // Wearing it right away: the one worn so far is fetched and kept first
+        msg.clear();
+        s->wear(mine);
+        QTRY_COMPARE(msg.size(), 1);
+        QVERIFY2(msg.first().first().toString().contains("My new skin") && !msg.first().at(1).toBool(), qPrintable(msg.first().first().toString()));
+        QCOMPARE(s->count(), 2);
+        QCOMPARE(QImage(s->data(s->index(0), Qt::UserRole).toString()).pixelColor(1, 1), QColor(Qt::darkRed));
+        QVERIFY(how.startsWith("POST") && how.toLower().contains("content-type: multipart/form-data; boundary=") && how.contains("Bearer minecraft-token-secret"));
+        QVERIFY(sent.contains("name=\"variant\"\r\n\r\nslim") && sent.contains("name=\"file\"; filename=") && sent.contains(png(slim)));
+        QCOMPARE(s->worn(), mine);
+        QVERIFY(s->wornSlim() && !s->busy());
+        QCOMPARE(QImage(m_core->accounts()->currentHead()).pixelColor(5, 5), QColor(Qt::blue)); // the face too
+        // Known by its address from now on, so it isn't fetched or doubled
+        s->look(true);
+        QTRY_VERIFY(!s->busy());
+        QCOMPARE(s->count(), 2);
+        QCOMPARE(s->worn(), mine);
+        QCOMPARE(m_net.hits.value("/textures.minecraft.net/texture/second"), 0);
+        // Capes: only from Mojang's own server
+        QCOMPARE(s->capes().size(), 2);
+        QTRY_VERIFY(!s->capes().at(0).toMap().value("file").toString().isEmpty());
+        QVERIFY(s->capes().at(1).toMap().value("file").toString().isEmpty() && s->cape().isEmpty());
+        msg.clear();
+        s->wearCape("c1");
+        QTRY_COMPARE(msg.size(), 1);
+        QVERIFY(msg.first().first().toString().contains("does not own cape") && s->error().contains("does not own cape"));
+        QCOMPARE(capeSent, QByteArray("{\"capeId\":\"c1\"}"));
+        s->wearCape("");
+        QTRY_VERIFY(how.startsWith("DELETE") && !s->busy());
+        QVERIFY(s->error().isEmpty());
+        s->rename(mine, " Best ");
+        QCOMPARE(Util::readJson(Util::path("skins/skins.json")).value("skins").toArray().at(1).toObject().value("name").toString(), QString("Best"));
+        s->remove(mine);
+        QCOMPARE(s->count(), 1);
+        QVERIFY(!QFileInfo::exists(mine));
+    }
+
+    void servers()
+    {
+        const QString id = m_core->instances()->create("Servers", "26.3", "release", 0, "blue"), file = m_core->instances()->find(id)->gameDir() + "/servers.dat";
+        using T = Servers::Tag;
+        auto str = [](const char *n, const QByteArray &v) { return T{ 8, n, QByteArray(1, char(v.size() >> 8)) + char(v.size()) + v }; };
+        // As Minecraft writes it, with things in it that Louhos doesn't know
+        const QList<QList<T>> before{ { str("ip", "play.example.net"), str("name", "One"), { 3, "acceptedCodeOfConduct", QByteArray("\1\2\3\4") }, { 10, "later", QByteArray("\1\0\1x\5\0", 6) } },
+                                      { { 1, "hidden", QByteArray(1, 1) }, str("ip", "hidden.example.net"), str("name", "Direct") }, { str("ip", "127.0.0.1:1"), str("name", "\xc2\xa7" "aGreen \xed\xa0\xbd\xed\xb8\x80") } };
+        const QList<T> root{ { 4, "other", QByteArray(8, 3) } };
+        const QByteArray d = Servers::write(root, before);
+        QList<T> r;
+        QList<QList<T>> l;
+        QVERIFY(Servers::parse(d, r, l));
+        QCOMPARE(Servers::write(r, l), d);
+        for (int cut : { 0, 1, 5, 30, int(d.size()) - 3 }) Servers::parse(d.left(cut), r, l); // no crash
+        QVERIFY(!Servers::parse(d.left(40), r, l));
+
+        Util::writeFile(file, d);
+        Servers *s = m_core->servers();
+        QSignalSpy msg(m_core, &Core::message);
+        s->setInstance(id);
+        auto at = [s](int row, int role) { return s->data(s->index(row), Qt::UserRole + role); };
+        QCOMPARE(s->count(), 2); // the hidden one stays out of sight
+        QCOMPARE(at(1, 0).toString(), QString::fromUtf8("Green \xf0\x9f\x98\x80"));
+        s->save(1, QString::fromUtf8("Uusi \xc3\xa4 \xf0\x9f\x98\x80"), "127.0.0.1:1");
+        s->save(-1, "", " [::1]:25570 ");
+        s->save(-1, "No", "not an address");
+        QCOMPARE(msg.size(), 1);
+        QCOMPARE(s->count(), 3);
+        QCOMPARE(at(2, 0).toString(), QString("[::1]:25570"));
+        QFile f(file);
+        QVERIFY(f.open(QIODevice::ReadOnly) && Servers::parse(f.readAll(), r, l));
+        QCOMPARE(l.size(), 4);
+        QCOMPARE(r.at(0).value, QByteArray(8, 3));
+        QCOMPARE(l.at(0).size(), 4);
+        QCOMPARE(l.at(0).at(3).value, before.at(0).at(3).value);
+        QCOMPARE(l.at(2).at(1).value.mid(2), QByteArray("Uusi \xc3\xa4 \xed\xa0\xbd\xed\xb8\x80"));
+        s->save(0, "One", "other.example.net"); // what was agreed with the old one doesn't go for another
+        f.seek(0);
+        QFile g(file);
+        QVERIFY(g.open(QIODevice::ReadOnly) && Servers::parse(g.readAll(), r, l));
+        QCOMPARE(l.at(0).size(), 3);
+        s->remove(0);
+        QCOMPARE(s->count(), 2);
+        // Damaged: left alone
+        Util::writeFile(file, "\x0a nonsense");
+        s->look();
+        QVERIFY(s->damaged());
+        s->save(-1, "x", "a.example.net");
+        QCOMPARE(QFileInfo(file).size(), 10);
+        s->setInstance({});
+
+        QString host;
+        int port;
+        for (const char *a : { "a b", "x:", "x:0", "x:70000", "[::1", "::1", "a/b", "" }) QVERIFY2(!ServerPing::split(a, host, port), a);
+        QVERIFY(ServerPing::split("play.example.net:25570", host, port) && host == "play.example.net" && port == 25570);
+    }
+
+    void pinging()
+    {
+        const auto a = ServerPing::read("{\"version\":{\"name\":\"§cPaper 26.3\"},\"players\":{\"max\":20,\"online\":3,\"sample\":[{\"name\":\"Alex\"},{\"name\":\"§aBuy now at x\"},{\"name\":\"Alex\"}]},\"description\":{\"text\":\"<b>\",\"color\":\"dark_blue\",\"extra\":[\"§lbig\",\"\\n\",{\"text\":\"x\",\"color\":\"#000000\"}]},\"favicon\":\"data:image/png;base64,iVBORw0=\"}");
+        QVERIFY(a.on && a.online == 3 && a.max == 20);
+        QCOMPARE(a.names, QStringList{ "Alex" });
+        QCOMPARE(a.version, QString("Paper 26.3"));
+        QVERIFY2(a.motd.contains("&lt;b&gt;") && a.motd.contains("<b>big</b>") && a.motd.contains("<br>") && !a.motd.contains("#000000"), qPrintable(a.motd));
+        QVERIFY(ServerPing::read("{}").on && ServerPing::read("{}").online == -1 && !ServerPing::read("[]").on);
+
+        // A new server, one that only knows the old question, and one that talks nonsense
+        QTcpServer now, old, odd;
+        QByteArray hello;
+        QVERIFY(now.listen(QHostAddress::LocalHost) && old.listen(QHostAddress::LocalHost) && odd.listen(QHostAddress::LocalHost));
+        connect(&now, &QTcpServer::newConnection, &now, [&] {
+            QTcpSocket *s = now.nextPendingConnection();
+            connect(s, &QTcpSocket::readyRead, s, [&, s] {
+                const QByteArray d = s->readAll();
+                if (d.endsWith(QByteArray(8, '\7'))) { s->write(d); return; }
+                hello = d;
+                const QByteArray json = "{\"players\":{\"online\":1,\"max\":2},\"description\":\"hi\"}", body = QByteArray(1, 0) + ServerPing::number(quint32(json.size())) + json, all = ServerPing::number(quint32(body.size())) + body;
+                s->write(all.left(20)); // in two pieces
+                QTimer::singleShot(30, s, [s, all] { s->write(all.mid(20)); });
+            });
+        });
+        connect(&old, &QTcpServer::newConnection, &old, [&] {
+            QTcpSocket *s = old.nextPendingConnection();
+            connect(s, &QTcpSocket::readyRead, s, [s] {
+                if (!s->readAll().startsWith("\xfe\x01")) { s->disconnectFromHost(); return; }
+                const QString t = QStringLiteral("§1") + QChar(0) + "61" + QChar(0) + "1.5.2" + QChar(0) + "Old one" + QChar(0) + "4" + QChar(0) + "30";
+                QByteArray d("\xff");
+                d += char(0); d += char(t.size());
+                for (QChar c : t) { d += char(c.unicode() >> 8); d += char(c.unicode() & 0xff); }
+                s->write(d);
+            });
+        });
+        connect(&odd, &QTcpServer::newConnection, &odd, [&] { odd.nextPendingConnection()->write(QByteArray(64, '\xff')); });
+        auto ping = [this](const QString &to) {
+            ServerPing::Answer got;
+            bool done = false;
+            connect(new ServerPing(to, this), &ServerPing::done, this, [&](const ServerPing::Answer &x) { got = x; done = true; });
+            if (!QTest::qWaitFor([&] { return done; }, 8000)) got.problem = "never";
+            return got;
+        };
+        auto n = ping("127.0.0.1:" + QString::number(now.serverPort()));
+        QVERIFY2(n.on, qPrintable(n.problem));
+        QVERIFY(n.online == 1 && n.max == 2 && n.motd == "hi" && n.ms >= 0);
+        QCOMPARE(hello.left(8), QByteArray("\x15\0\xff\xff\xff\xff\x0f\x09", 8) .replace(0, 1, hello.left(1)));
+        QVERIFY(hello.contains("127.0.0.1") && hello.endsWith(QByteArray("\1\1\0", 3)));
+        n = ping("127.0.0.1:" + QString::number(old.serverPort()));
+        QVERIFY2(n.on, qPrintable(n.problem));
+        QVERIFY(n.online == 4 && n.max == 30 && n.version == "1.5.2" && n.motd == "Old one");
+        n = ping("127.0.0.1:" + QString::number(odd.serverPort()));
+        QVERIFY(!n.on && !n.problem.isEmpty() && n.problem != "never");
+        QVERIFY(!ping("no good").on);
+    }
+
+    void joining()
+    {
+        m_core->join("survival-world", "bad address");
+        QCOMPARE(m_core->instances()->get("survival-world").value("state_").toString(), QString("idle"));
+        m_core->join("survival-world", " play.example.net:25570 ");
+        waitFor("survival-world", "idle");
+        const QStringList l = lines("survival-world");
+        QVERIFY2(l.contains("arg:play.example.net:25570") || (l.contains("arg:--server") && l.contains("arg:play.example.net") && l.contains("arg:25570")), qPrintable(l.join("\n")));
+        playToEnd("survival-world"); // only that once
+        QVERIFY(lines("survival-world").filter("play.example.net").isEmpty());
     }
 
     void signOut()
@@ -1632,6 +1971,63 @@ private slots:
         QCOMPARE(fakes[0].said.size(), before);
         m_core->setDiscordOn(true);
         qputenv("XDG_RUNTIME_DIR", (m_dir.path() + "/none").toUtf8());
+    }
+
+    void lessWork()
+    {
+        // A few files out of a zip, the short way and, for an odd one, the long way: the same
+        const QByteArray big(300000, 'a'), z = zip({ { "a/one.txt", "1" }, { "big.txt", big }, { "x/b.class", "b" }, { "empty", "" } });
+        const QString file = m_dir.path() + "/pick.zip";
+        const QStringList names{ "a/one.txt", "big.txt", "empty", "not there" };
+        for (const QByteArray &d : { z, QByteArray("something in front ") + z }) {
+            Util::writeFile(file, d);
+            const auto got = Util::readZip(file, names);
+            QCOMPARE(got.value("a/one.txt"), QByteArray("1"));
+            QVERIFY(got.value("big.txt") == big);
+            QVERIFY(got.contains("empty") && got.size() == 3);
+        }
+        for (const QByteArray &d : { QByteArray(), QByteArray("PK\5\6"), z.left(z.size() / 2), QByteArray(z).replace("PK\1\2", "PK\1\3") }) {
+            Util::writeFile(file, d);
+            Util::readZip(file, names); // whatever it finds, without falling over
+        }
+
+        // Files Modrinth doesn't know are asked about once, not at every start
+        const QString id = "to-share", mods = m_core->instances()->find(id)->gameDir() + "/mods/";
+        int times = 0;
+        m_net.handlers["/api.modrinth.com/v2/version_files"] = [&](const QByteArray &, const QByteArray &) { ++times; return StandIn::Answer{ 200, "{}" }; };
+        QFile::remove(Util::path("instances/" + id + "/asked.json"));
+        auto open = [&] {
+            QNetworkAccessManager net;
+            Content c(&net, m_core->instances());
+            c.setInstance(id);
+            const bool there = QTest::qWaitFor([&] { return c.count() > 0; });
+            QTest::qWait(400);
+            return there;
+        };
+        QVERIFY(open());
+        QCOMPARE(times, 1);
+        QVERIFY(open());
+        QCOMPARE(times, 1);
+        Util::writeFile(mods + "own.jar", jar("another"));
+        QVERIFY(open());
+        QCOMPARE(times, 2);
+        m_net.handlers.remove("/api.modrinth.com/v2/version_files");
+
+        // How big worlds are is only added up once someone looks
+        Worlds *w = m_core->worlds();
+        w->setSizes(false);
+        w->setInstance({});
+        w->setInstance(id);
+        QTRY_VERIFY(w->count() > 0);
+        QTest::qWait(100);
+        const int size = Qt::UserRole + 6;
+        QCOMPARE(w->data(w->index(0), size).toString(), QString());
+        w->setSizes(true);
+        QTRY_VERIFY(!w->data(w->index(0), size).toString().isEmpty());
+        w->refresh();
+        QVERIFY(QTest::qWaitFor([&] { return !w->busy(); }));
+        QVERIFY(!w->data(w->index(0), size).toString().isEmpty());
+        w->setSizes(false);
     }
 
     void ownJava()

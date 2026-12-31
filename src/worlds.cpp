@@ -144,7 +144,7 @@ Worlds::Worlds(InstanceStore *store, QObject *parent) : QAbstractListModel(paren
     connect(store, &InstanceStore::instanceChanged, this, [this](const QString &id) { if (id == m_instance) emit placeChanged(); });
 }
 
-Worlds::~Worlds() { for (const Stop &s : std::as_const(m_jobs)) *s = true; }
+Worlds::~Worlds() { if (m_measuring) *m_measuring = true; for (const Stop &s : std::as_const(m_jobs)) *s = true; }
 
 QString Worlds::saves(const QString &id) const { return Util::path(QStringLiteral("instances/%1/minecraft/saves").arg(id)); }
 QString Worlds::store(const QString &id) const { return Util::path(QStringLiteral("instances/%1/backups").arg(id)); }
@@ -209,8 +209,6 @@ void Worlds::refresh()
         for (const QFileInfo &f : QDir(dir).entryInfoList(QDir::Dirs | QDir::NoDotAndDotDot)) {
             World w = read(f.absoluteFilePath());
             if (w.name.isEmpty()) continue;
-            QDirIterator it(f.absoluteFilePath(), QDir::Files | QDir::Hidden, QDirIterator::Subdirectories);
-            while (it.hasNext()) { it.next(); w.size += it.fileInfo().size(); }
             seen.insert(w.folder);
             list << w;
         }
@@ -229,12 +227,46 @@ void Worlds::refresh()
         std::stable_sort(list.begin(), list.end(), [](const World &a, const World &b) { return a.gone != b.gone ? b.gone : a.played > b.played; });
         QMetaObject::invokeMethod(qApp, [self, gen, list] {
             if (!self || self->m_gen != gen) return;
+            QHash<QString, qint64> before;
+            for (const World &w : std::as_const(self->m_list)) before.insert(w.folder, w.size);
             self->beginResetModel();
             self->m_list = list;
+            for (World &w : self->m_list) w.size = before.value(w.folder);
             self->endResetModel();
             self->m_busy = false;
             emit self->loaded();
+            self->measure();
         }, Qt::QueuedConnection);
+    });
+}
+
+void Worlds::setSizes(bool on)
+{
+    if (on == m_sizes) return;
+    m_sizes = on;
+    if (on && !m_busy) measure();
+}
+
+void Worlds::measure()
+{
+    if (m_measuring) *m_measuring = true;
+    if (!m_sizes || m_list.isEmpty()) return;
+    m_measuring = std::make_shared<std::atomic<bool>>(false);
+    QStringList folders;
+    for (const World &w : std::as_const(m_list)) if (!w.gone) folders << w.folder;
+    QPointer<Worlds> self(this);
+    QThreadPool::globalInstance()->start([self, stop = m_measuring, folders, dir = saves(m_instance)] {
+        for (const QString &n : folders) {
+            qint64 size = 0;
+            QDirIterator it(dir + u'/' + n, QDir::Files | QDir::Hidden, QDirIterator::Subdirectories);
+            while (it.hasNext() && !*stop) { it.next(); size += it.fileInfo().size(); }
+            if (*stop) return;
+            QMetaObject::invokeMethod(qApp, [self, stop, n, size] {
+                if (!self || *stop) return;
+                for (int i = 0; i < self->m_list.size(); ++i)
+                    if (World &w = self->m_list[i]; w.folder == n && w.size != size) { w.size = size; emit self->dataChanged(self->index(i), self->index(i)); }
+            }, Qt::QueuedConnection);
+        }
     });
 }
 

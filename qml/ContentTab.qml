@@ -46,12 +46,52 @@ Item {
             font.pixelSize: 14; font.weight: Font.Medium
         }
         ProgressLine { visible: Core.modrinth.updating; anchors { right: parent.right; rightMargin: 20; verticalCenter: parent.verticalCenter } width: 180 }
-        M3Button { visible: !Core.modrinth.updating; anchors { right: parent.right; rightMargin: 8; verticalCenter: parent.verticalCenter } text: qsTr("Update all"); onClicked: Core.modrinth.updateAll() }
+        M3Button { id: every; visible: !Core.modrinth.updating; anchors { right: parent.right; rightMargin: 8; verticalCenter: parent.verticalCenter } text: qsTr("Update all"); onClicked: Core.modrinth.updateAll() }
+        M3Button { visible: !Core.modrinth.updating; anchors { right: every.left; rightMargin: 4; verticalCenter: parent.verticalCenter } style: "text"; text: qsTr("What's new"); onClicked: root.showUpdates() }
+    }
+    function showUpdates() {
+        const out = []
+        for (let i = 0; i < content.count; ++i) {
+            const at = content.index(i, 0), d = r => content.data(at, 256 + r)
+            if (d(11) && !d(8)) out.push({ project: d(5), name: d(2), from: d(3), to: d(6), have: d(10), next: d(11) })
+        }
+        updatesDialog.start(out)
+    }
+    UpdatesDialog { id: updatesDialog }
+    VersionsDialog { id: versionsDialog }
+    ContentView { id: view; words: search.text; Component.onCompleted: of(Core.content) }
+    // Another instance or tab starts with everything
+    Connections { target: root.content; function onPlaceChanged() { search.text = ""; view.show = "all" } }
+    Item {
+        id: tools
+        visible: root.content.count > 0
+        anchors { left: parent.left; right: parent.right; top: banner.bottom; topMargin: visible && (banner.visible || pack.visible) ? 8 : 0 }
+        height: visible ? 44 : 0
+        Field { id: search; anchors { left: parent.left; right: sort.left; rightMargin: 8 } icon: Icons.search; placeholderText: qsTr("Search %1").arg(root.what); Keys.onEscapePressed: e => { if (text) text = ""; else e.accepted = false } }
+        M3Button {
+            id: sort
+            readonly property var names: ({ all: qsTr("All"), on: qsTr("Switched on"), off: qsTr("Switched off"), newer: qsTr("With an update"), locked: qsTr("Kept at a version"), unknown: qsTr("Not from Modrinth"), spare: qsTr("No longer needed") })
+            readonly property var counts: root.content.sorts
+            anchors { right: parent.right; verticalCenter: parent.verticalCenter }
+            style: view.show === "all" ? "text" : "tonal"
+            icon: Icons.filter
+            text: names[view.show]
+            onClicked: sorts.opened ? sorts.close() : sorts.at(sort, sort.width - sorts.width, sort.height + 4)
+        }
+        PopMenu {
+            id: sorts
+            parent: Overlay.overlay
+            closePolicy: Popup.CloseOnEscape | Popup.CloseOnPressOutside
+            width: 270
+            rows: ["all"].concat(root.mods ? ["on", "off"] : [], ["newer", "locked", "unknown"], root.mods ? ["spare"] : [])
+                .map(s => ({ text: qsTr("%1 (%2)").arg(sort.names[s]).arg(sort.counts[s] || 0), value: s, on: view.show === s, off: s !== "all" && !sort.counts[s] }))
+            onPicked: v => view.show = v
+        }
     }
     Rectangle {
-        anchors { left: parent.left; right: parent.right; top: banner.bottom; topMargin: banner.visible ? 10 : 0; bottom: parent.bottom }
+        anchors { left: parent.left; right: parent.right; top: tools.bottom; topMargin: tools.visible ? 8 : banner.visible ? 10 : 0; bottom: parent.bottom }
         radius: Theme.radiusLgx
-        color: drop.containsDrag ? Theme.primaryContainer : list.count ? "transparent" : Theme.surfaceContainerLow
+        color: drop.containsDrag ? Theme.primaryContainer : root.content.count ? "transparent" : Theme.surfaceContainerLow
         Behavior on color { ColorAnimation { duration: Theme.durEffects } }
         DropArea {
             id: drop
@@ -69,7 +109,7 @@ Item {
             boundsBehavior: Flickable.StopAtBounds
             spacing: 3
             bottomMargin: 96 // room for the button
-            model: root.content
+            model: view
             ScrollBar.vertical: ScrollBarM3 {}
             WheelScroller { flick: list }
             delegate: Item {
@@ -83,6 +123,9 @@ Item {
                 required property string project
                 required property string newer
                 required property bool fits
+                required property bool locked
+                required property bool spare
+                required property string versionId
                 readonly property bool first: index === 0
                 readonly property bool last: index === list.count - 1
                 width: list.width
@@ -95,19 +138,24 @@ Item {
                     spacing: 3
                     opacity: row.on ? 1 : 0.5
                     Label { width: parent.width; text: row.name; font.pixelSize: 14; font.weight: Font.Medium; elide: Text.ElideRight }
-                    Label {
-                        width: parent.width; font.pixelSize: Theme.textSm; elide: Text.ElideRight
-                        color: row.newer ? Theme.tertiary : row.fits ? Theme.textVariant : Theme.yellow
-                        text: row.newer ? qsTr("%1 to %2").arg(row.version).arg(row.newer) : row.fits ? row.version || row.file
-                            : qsTr("%1, not made for %2").arg(row.version).arg(Format.versionLine(root.game.version, root.game.loader, ""))
+                    Row {
+                        width: parent.width
+                        spacing: 5
+                        Text { id: kept; visible: row.locked; anchors.verticalCenter: parent.verticalCenter; text: Icons.lock; font.family: Theme.iconFont; font.pixelSize: 13; color: Theme.textVariant }
+                        Label {
+                            width: parent.width - (kept.visible ? kept.width + 5 : 0); font.pixelSize: Theme.textSm; elide: Text.ElideRight
+                            color: row.newer && !row.locked ? Theme.tertiary : row.fits ? Theme.textVariant : Theme.yellow
+                            text: (row.newer && row.locked ? qsTr("%1 is kept, %2 is out").arg(row.version).arg(row.newer) : row.newer ? qsTr("%1 to %2").arg(row.version).arg(row.newer) : row.fits ? row.version || row.file
+                                : qsTr("%1, not made for %2").arg(row.version).arg(Format.versionLine(root.game.version, root.game.loader, ""))) + (row.spare ? qsTr("  ·  a library nothing here needs") : "")
+                        }
                     }
                 }
                 Row {
                     id: buttons
                     anchors { right: parent.right; rightMargin: 16; verticalCenter: parent.verticalCenter }
                     spacing: 6
-                    IconButton { visible: row.newer !== ""; enabled: !Core.modrinth.updating; icon: Icons.update; iconColor: Theme.tertiary; tip: qsTr("Update"); onClicked: Core.modrinth.update(row.project) }
-                    IconButton { visible: row.project !== ""; icon: Icons.web; tip: qsTr("Its page on Modrinth"); onClicked: Core.modrinth.openPage(row.project) }
+                    IconButton { visible: row.newer !== "" && !row.locked; enabled: !Core.modrinth.updating; icon: Icons.update; iconColor: Theme.tertiary; tip: qsTr("Update"); onClicked: Core.modrinth.update(row.project) }
+                    IconButton { visible: row.project !== ""; icon: Icons.tag; tip: qsTr("Versions and what changed"); onClicked: versionsDialog.start(root.instanceId, root.content.kind, row.project, row.name, row.versionId, row.locked) }
                     IconButton { icon: Icons.trash; tip: qsTr("Move to Trash"); onClicked: root.content.remove(row.file) }
                     Switch_ { visible: root.mods; anchors.verticalCenter: parent.verticalCenter; on: row.on; Accessible.name: row.name; onToggled: root.content.setEnabled(row.file, !row.on) }
                 }
@@ -126,17 +174,18 @@ Item {
                 color: Theme.textVariant
                 text: drop.containsDrag ? qsTr("Drop to add")
                     : root.content.busy ? ""
+                    : root.content.count > 0 ? qsTr("Nothing matches")
                     : root.needsLoader ? qsTr("Mods need a mod loader, and this instance has none.")
                     : qsTr("No %1 yet. Add some from Modrinth, or drop files here.").arg(root.what)
             }
-            M3Button { visible: root.mods && !root.needsLoader && !root.content.busy && !drop.containsDrag; anchors.horizontalCenter: parent.horizontalCenter; style: "tonal"; icon: Icons.speed; text: qsTr("Add performance mods"); onClicked: Core.modrinth.addPerformance(root.instanceId) }
+            M3Button { visible: root.mods && root.content.count === 0 && !root.needsLoader && !root.content.busy && !drop.containsDrag; anchors.horizontalCenter: parent.horizontalCenter; style: "tonal"; icon: Icons.speed; text: qsTr("Add performance mods"); onClicked: Core.modrinth.addPerformance(root.instanceId) }
             M3Button { visible: root.needsLoader && !root.content.busy; enabled: root.game.state_ === "idle"; anchors.horizontalCenter: parent.horizontalCenter; style: "tonal"; text: qsTr("Pick a mod loader"); onClicked: root.loaderWanted() }
         }
     }
 
     signal askName(string title, string words, string now, string action, var then)
     SetsButton {
-        visible: root.mods && (list.count > 0 || some)
+        visible: root.mods && (root.content.count > 0 || some)
         anchors { left: parent.left; bottom: parent.bottom; bottomMargin: 22 }
         idle: root.game.state_ === "idle"
         onAskName: (t, w, n, a, f) => root.askName(t, w, n, a, f)

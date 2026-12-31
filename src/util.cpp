@@ -8,8 +8,10 @@
 #include <QLocale>
 #include <QSaveFile>
 #include <QStandardPaths>
+#include <QtEndian>
 #include <archive.h>
 #include <archive_entry.h>
+#include <cstring>
 
 namespace Util {
 
@@ -96,9 +98,71 @@ bool trash(const QString &path)
 
 QString bytes(qint64 n) { return QLocale(QLocale::English).formattedDataSize(n, 1, QLocale::DataSizeSIFormat); }
 
+// Unpacks one file's data. libarchive is given a zip with only that in it. sums: its checksum and two sizes.
+static bool unpackOne(const QByteArray &sums, QByteArray &data)
+{
+    const QByteArray zip = QByteArray("PK\3\4\x14\0\0\0\x08\0\0\0\0\0", 14) + sums + QByteArray("\1\0\0\0x", 5) + data;
+    data.clear();
+    archive *a = archive_read_new();
+    archive_read_support_format_zip_streamable(a);
+    archive_entry *e = nullptr;
+    la_ssize_t n = -1;
+    if (archive_read_open_memory(a, zip.constData(), size_t(zip.size())) == ARCHIVE_OK && archive_read_next_header(a, &e) == ARCHIVE_OK) {
+        char buf[16384];
+        while ((n = archive_read_data(a, buf, sizeof buf)) > 0) data.append(buf, n);
+    }
+    archive_read_free(a);
+    return n == 0;
+}
+
+// The list at the end of a zip says where everything is, so a few small files can be had without going
+// through the thousands of others. False for anything out of the ordinary, which is left to libarchive.
+static bool pickFromZip(const QString &file, const QStringList &names, QHash<QString, QByteArray> &out)
+{
+    QFile f(file);
+    if (!f.open(QIODevice::ReadOnly)) return false;
+    auto u16 = [](const QByteArray &d, qint64 at) { return qint64(qFromLittleEndian<quint16>(d.constData() + at)); };
+    auto u32 = [](const QByteArray &d, qint64 at) { return qint64(qFromLittleEndian<quint32>(d.constData() + at)); };
+    const qint64 size = f.size(), tail = qMin<qint64>(size, 65535 + 22);
+    if (!f.seek(size - tail)) return false;
+    const QByteArray end = f.read(tail);
+    const qint64 e = end.lastIndexOf(QByteArray("PK\5\6", 4));
+    if (e < 0 || e + 22 > end.size()) return false;
+    const qint64 count = u16(end, e + 10), listSize = u32(end, e + 12), listAt = u32(end, e + 16);
+    if (count == 0xffff || listAt == 0xffffffffLL || listAt + listSize > size - tail + e || listSize > 64 * 1024 * 1024) return false;
+    if (!f.seek(listAt)) return false;
+    const QByteArray list = f.read(listSize);
+    if (list.size() != listSize) return false;
+    QList<QByteArray> wanted;
+    for (const QString &n : names) wanted << n.toUtf8();
+    qint64 at = 0;
+    for (qint64 i = 0; i < count; ++i) {
+        if (at + 46 > listSize || std::memcmp(list.constData() + at, "PK\1\2", 4) != 0) return false;
+        const qint64 packed = u32(list, at + 20), full = u32(list, at + 24), nameSize = u16(list, at + 28), offset = u32(list, at + 42);
+        const int method = int(u16(list, at + 10));
+        if (at + 46 + nameSize > listSize) return false;
+        const QByteArrayView name(list.constData() + at + 46, nameSize);
+        const qsizetype which = std::find(wanted.cbegin(), wanted.cend(), name) - wanted.cbegin();
+        const bool secret = u16(list, at + 8) & 1;
+        const qint64 at0 = at;
+        at += 46 + nameSize + u16(list, at + 30) + u16(list, at + 32);
+        if (which == wanted.size()) continue;
+        if (secret || (method != 0 && method != 8) || packed > 8 * 1024 * 1024 || full > 4 * 1024 * 1024 || !f.seek(offset)) return false;
+        const QByteArray head = f.read(30);
+        if (head.size() != 30 || !head.startsWith("PK\3\4") || !f.seek(offset + 30 + u16(head, 26) + u16(head, 28))) return false;
+        QByteArray data = f.read(packed);
+        if (data.size() != packed) return false;
+        if (method == 8 && !unpackOne(list.mid(at0 + 16, 12), data)) return false;
+        out.insert(names.at(which), data);
+    }
+    return true;
+}
+
 QHash<QString, QByteArray> readZip(const QString &file, const QStringList &names)
 {
     QHash<QString, QByteArray> out;
+    if (pickFromZip(file, names, out)) return out;
+    out.clear();
     archive *a = archive_read_new();
     archive_read_support_format_zip(a);
     if (archive_read_open_filename(a, QFile::encodeName(file).constData(), 65536) == ARCHIVE_OK) {

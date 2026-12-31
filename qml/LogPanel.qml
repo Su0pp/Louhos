@@ -71,9 +71,17 @@ Item {
             interactive: false
             boundsBehavior: Flickable.StopAtBounds
             reuseItems: true
-            model: view
+            // Not kept up to date behind another tab
+            property int place: -1
+            model: null
+            function wake() {
+                if (!root.visible) { place = follow ? -1 : indexAt(0, contentY + 2); model = null; return }
+                model = view
+                if (follow) toEnd(); else if (place >= 0) positionViewAtIndex(place, ListView.Beginning)
+            }
+            Component.onCompleted: wake()
             onCountChanged: if (follow) toEnd()
-            onVisibleChanged: if (visible && follow) toEnd()
+            onVisibleChanged: wake()
             onContentYChanged: if (logBar.pressed || wheel.pressedOrMoving) follow = atYEnd
             ScrollBar.vertical: ScrollBarM3 { id: logBar }
             WheelScroller {
@@ -97,7 +105,7 @@ Item {
             }
         }
         Label {
-            visible: list.count === 0
+            visible: view.count === 0
             anchors.centerIn: parent
             color: Theme.dark5
             text: root.log && root.log.count > 0 ? (view.words ? qsTr("Nothing in the log matches") : view.level === "error" ? qsTr("No errors") : qsTr("No warnings or errors")) : qsTr("What Minecraft prints shows up here. Logs from before are behind the clock.")

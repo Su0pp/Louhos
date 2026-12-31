@@ -34,6 +34,7 @@ struct Launch {
     QString playerName, uuid, accessToken, clientId, xuid, userType = QStringLiteral("msa");
     bool demo = false;
     QString world, quickPlayLog; // a world to open right away (1.20 and newer)
+    QString server;              // or a server to join, as host or host:port
     int width = 0, height = 0; // 0 = the game's own
     int memoryMb = 2048;
     QStringList javaArgs; // the instance's own

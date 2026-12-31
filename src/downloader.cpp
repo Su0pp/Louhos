@@ -20,6 +20,7 @@ void Downloader::start(const QVector<FileTask> &tasks)
         m_queue.enqueue({ t, 1 });
         m_total += qMax<qint64>(0, t.size);
     }
+    m_told.invalidate();
     emit progress(0, m_total);
     QMetaObject::invokeMethod(this, [this, gen = m_generation] { if (gen == m_generation) pump(); }, Qt::QueuedConnection);
 }
@@ -43,6 +44,7 @@ void Downloader::pump()
     while (m_running && m_active.size() < Parallel && !m_queue.isEmpty()) begin(m_queue.dequeue());
     if (m_running && m_active.isEmpty() && m_queue.isEmpty() && m_retries == 0) {
         m_running = false;
+        emit progress(m_total, m_total);
         emit finished();
     }
 }
@@ -78,6 +80,9 @@ void Downloader::begin(const Waiting &w)
             fail(tr("Couldn't write %1: %2").arg(a->task.path, a->file->errorString()));
             return;
         }
+        // Every few hundred kilobytes there's a piece; a bar needs far fewer.
+        if (m_told.isValid() && m_told.elapsed() < 100) return;
+        m_told.start();
         emit progress(qMin(m_done, m_total), m_total);
     });
     connect(r, &QNetworkReply::finished, this, [this, r] { ended(r); });

@@ -36,5 +36,17 @@ QtObject {
         const r = /^1\.(\d+)/.exec(version || ""), s = /^(\d\d)w(\d\d)/.exec(version || "")
         return r ? Number(r[1]) >= 13 : s ? Number(s[1]) * 100 + Number(s[2]) >= 1743 : /^\d/.test(version || "")
     }
+    // Starting right on a server works since 1.6
+    function canJoin(game) {
+        const r = /^1\.(\d+)/.exec(game.version || "")
+        return !(game.type || "").startsWith("old_") && (!r || Number(r[1]) >= 6)
+    }
+    // The versions someone skips by going from one to another: list is newest first. Going back, only that one.
+    function since(list, from, to) {
+        if (!to) return []
+        const a = list.findIndex(v => v.id === to), b = list.findIndex(v => v.id === from)
+        if (a < 0 || b <= a) return [to]
+        return list.slice(a, b).filter(v => v.id === to || (v.fits !== false && v.stable)).map(v => v.id)
+    }
     function size(n) { return n >= 1e9 ? qsTr("%1 GB").arg((n / 1e9).toFixed(n < 1e10 ? 1 : 0)) : n >= 1e6 ? qsTr("%1 MB").arg(Math.round(n / 1e6)) : n > 0 ? qsTr("under 1 MB") : qsTr("Nothing") }
 }

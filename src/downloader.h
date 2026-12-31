@@ -1,5 +1,6 @@
 #pragma once
 #include "util.h"
+#include <QElapsedTimer>
 #include <QCryptographicHash>
 #include <QHash>
 #include <QNetworkAccessManager>
@@ -48,6 +49,7 @@ private:
     QQueue<Waiting> m_queue;
     QHash<QNetworkReply *, std::shared_ptr<Active>> m_active;
     qint64 m_total = 0, m_done = 0;
+    QElapsedTimer m_told;
     int m_retries = 0; // waiting for their pause to end
     int m_generation = 0;
     bool m_running = false;

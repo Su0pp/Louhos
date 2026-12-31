@@ -45,6 +45,9 @@ public:
     Q_INVOKABLE void install(const QString &project);
     Q_INVOKABLE void update(const QString &project); // to the version Content found
     Q_INVOKABLE void updateAll();
+    Q_INVOKABLE void updateSome(const QStringList &projects);
+    // This version and no other, whether the project is there already or not. lock: updates leave it alone from then on.
+    Q_INVOKABLE void use(const QString &instance, const QString &kind, const QString &project, const QString &version, bool lock);
     // Well-known mods that only make the game run better. Those without a version for it are left out.
     Q_INVOKABLE void addPerformance(const QString &instance);
     Q_PROPERTY(bool updating READ updating NOTIFY stateChanged)
@@ -66,7 +69,7 @@ private:
     struct Job {
         QString instance, kind, project, game, world;
         QStringList loaders, off;
-        bool following = false;
+        bool following = false, picked = false, lock = false;
         QHash<QString, QString> set; // project -> name: several at once, each only if there's one that fits
         QStringList left;            // names of those without
         QVector<Want> queue;

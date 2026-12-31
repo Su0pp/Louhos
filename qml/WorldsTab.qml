@@ -6,6 +6,7 @@ Item {
     id: root
     property var game: ({})
     readonly property var worlds: Core.worlds
+    Binding { target: Core.worlds; property: "sizes"; value: root.visible }
     readonly property bool idle: game.state_ === "idle"
     signal packsWanted(string folder, string name)
     signal trashWanted(string folder, string name)

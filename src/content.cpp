@@ -32,6 +32,8 @@ QString Content::folder(const QString &kind, const QString &world)
 QString Content::indexFile(const QString &id) { return Util::path(QStringLiteral("instances/%1/content.json").arg(id)); }
 QJsonObject Content::readIndex(const QString &id) { return Util::readJson(indexFile(id)); }
 
+static QString askedFile(const QString &id) { return Util::path(QStringLiteral("instances/%1/asked.json").arg(id)); }
+
 bool Content::addToIndex(const QString &id, const QJsonObject &entries)
 {
     QJsonObject o = readIndex(id);
@@ -49,7 +51,7 @@ QJsonObject Content::indexEntry(const QJsonObject &v, const QJsonObject &p, cons
     return { { "project", v.value(QLatin1String("project_id")) }, { "version", v.value(QLatin1String("id")) }, { "number", v.value(QLatin1String("version_number")) },
              { "channel", v.value(QLatin1String("version_type")) }, { "games", v.value(QLatin1String("game_versions")).toArray() },
              { "loaders", v.value(QLatin1String("loaders")).toArray() }, { "title", p.value(QLatin1String("title")) }, { "icon", p.value(QLatin1String("icon_url")) },
-             { "sha1", sha1 }, { "requires", needs } };
+             { "sha1", sha1 }, { "requires", needs }, { "library", p.value(QLatin1String("categories")).toArray().contains(QLatin1String("library")) } };
 }
 
 QSet<QString> Content::installedProjects(const QString &id, const QString &world)
@@ -80,7 +82,8 @@ Content::Content(QNetworkAccessManager *net, InstanceStore *store, QObject *pare
 QHash<int, QByteArray> Content::roleNames() const
 {
     return { { Qt::UserRole, "file" }, { Qt::UserRole + 1, "on" }, { Qt::UserRole + 2, "name" }, { Qt::UserRole + 3, "version" },
-             { Qt::UserRole + 4, "icon" }, { Qt::UserRole + 5, "project" }, { Qt::UserRole + 6, "newer" }, { Qt::UserRole + 7, "fits" } };
+             { Qt::UserRole + 4, "icon" }, { Qt::UserRole + 5, "project" }, { Qt::UserRole + 6, "newer" }, { Qt::UserRole + 7, "fits" },
+             { Qt::UserRole + 8, "locked" }, { Qt::UserRole + 9, "spare" }, { Qt::UserRole + 10, "versionId" }, { Qt::UserRole + 11, "newerId" } };
 }
 
 QVariant Content::data(const QModelIndex &i, int role) const
@@ -95,6 +98,10 @@ QVariant Content::data(const QModelIndex &i, int role) const
     case 4: return x.icon;
     case 5: return x.project;
     case 6: return m_updates.value(x.project).number;
+    case 8: return x.locked;
+    case 9: return m_spare.contains(x.file);
+    case 10: return x.versionId;
+    case 11: return m_updates.value(x.project).version;
     case 7: {
         const Instance *in = m_store->find(m_instance);
         if (!in || m_kind != QLatin1String("mod") || x.games.isEmpty()) return true;
@@ -109,6 +116,108 @@ QVariant Content::data(const QModelIndex &i, int role) const
 QString Content::dir() const
 {
     return Util::path(QStringLiteral("instances/%1/minecraft/").arg(m_instance)) + place();
+}
+
+QHash<QString, Content::Update> Content::updateList() const
+{
+    QHash<QString, Update> out = m_updates;
+    for (const Item &i : m_items) if (i.locked) out.remove(i.project);
+    return out;
+}
+
+bool Content::is(int row, const QString &what) const
+{
+    if (row < 0 || row >= m_items.size()) return false;
+    const Item &i = m_items.at(row);
+    if (what == QLatin1String("on")) return i.enabled;
+    if (what == QLatin1String("off")) return !i.enabled;
+    if (what == QLatin1String("newer")) return m_updates.contains(i.project);
+    if (what == QLatin1String("locked")) return i.locked;
+    if (what == QLatin1String("unknown")) return i.project.isEmpty();
+    if (what == QLatin1String("spare")) return m_spare.contains(i.file);
+    return true;
+}
+
+QVariantMap Content::sorts() const
+{
+    QVariantMap out;
+    for (const char *s : { "all", "on", "off", "newer", "locked", "unknown", "spare" }) {
+        int n = 0;
+        for (int r = 0; r < m_items.size(); ++r) n += is(r, QLatin1String(s));
+        out.insert(QLatin1String(s), n);
+    }
+    return out;
+}
+
+void Content::setLocked(const QString &project, bool on)
+{
+    QJsonObject idx = readIndex(m_instance);
+    for (Item &i : m_items) {
+        if (project.isEmpty() || i.project != project) continue;
+        const QString key = place() + u'/' + plain(i.file);
+        QJsonObject o = idx.value(key).toObject();
+        if (on) o.insert(QLatin1String("locked"), true);
+        else o.remove(QLatin1String("locked"));
+        idx.insert(key, o);
+        i.locked = on;
+    }
+    Util::writeJson(indexFile(m_instance), idx);
+    if (!m_items.isEmpty()) emit dataChanged(QAbstractListModel::index(0), QAbstractListModel::index(int(m_items.size()) - 1));
+    emit updatesChanged();
+}
+
+// Libraries that none of the others names. Going by what Modrinth says and by what the files themselves say,
+// so when in doubt it isn't called spare.
+void Content::findSpare()
+{
+    QSet<QString> projects, ids;
+    for (const Item &i : std::as_const(m_items)) {
+        for (const QString &p : i.requires_) projects.insert(p);
+        for (const QString &n : i.needs) if (!i.gives.contains(n)) ids.insert(n);
+    }
+    const bool fabricParts = std::any_of(ids.cbegin(), ids.cend(), [](const QString &n) { return n.startsWith(QLatin1String("fabric-")) || n == QLatin1String("fabric"); });
+    m_spare.clear();
+    for (const Item &i : std::as_const(m_items)) {
+        if (m_kind != QLatin1String("mod") || !i.library || projects.contains(i.project)) continue;
+        if (std::any_of(i.gives.cbegin(), i.gives.cend(), [&ids](const QString &g) { return ids.contains(g); })) continue;
+        if (fabricParts && (i.modId.startsWith(QLatin1String("fabric-api")) || i.modId == QLatin1String("quilted_fabric_api") || i.modId == QLatin1String("fabric"))) continue; // its parts go by their own names
+        m_spare.insert(i.file);
+    }
+}
+
+// Which ones are libraries wasn't noted by an older Louhos.
+void Content::learnLibraries()
+{
+    if (m_kind != QLatin1String("mod") || m_learned.contains(m_instance)) return;
+    QStringList ask;
+    const QJsonObject idx = readIndex(m_instance);
+    for (auto it = idx.begin(); it != idx.end(); ++it)
+        if (const QJsonObject o = it.value().toObject(); it.key().startsWith(QLatin1String("mods/")) && !o.contains(QLatin1String("library"))) ask << o.value(QLatin1String("project")).toString();
+    ask.removeAll(QString());
+    if (ask.isEmpty()) return;
+    m_learned.insert(m_instance);
+    QUrl u(QStringLiteral("https://api.modrinth.com/v2/projects"));
+    QUrlQuery q;
+    q.addQueryItem(QStringLiteral("ids"), QString::fromUtf8(QJsonDocument(QJsonArray::fromStringList(ask.mid(0, 800))).toJson(QJsonDocument::Compact)));
+    u.setQuery(q);
+    QNetworkReply *r = m_net->get(Util::request(u));
+    connect(r, &QNetworkReply::finished, this, [this, r, id = m_instance] {
+        r->deleteLater();
+        QHash<QString, bool> library;
+        for (const QJsonValue &v : QJsonDocument::fromJson(r->readAll()).array())
+            library.insert(v.toObject().value(QLatin1String("id")).toString(), v.toObject().value(QLatin1String("categories")).toArray().contains(QLatin1String("library")));
+        if (library.isEmpty() || !m_store->find(id)) return;
+        QJsonObject now = readIndex(id);
+        for (const QString &key : now.keys()) {
+            QJsonObject o = now.value(key).toObject();
+            const auto l = library.constFind(o.value(QLatin1String("project")).toString());
+            if (l == library.cend() || o.contains(QLatin1String("library"))) continue;
+            o.insert(QLatin1String("library"), *l);
+            now.insert(key, o);
+        }
+        Util::writeJson(indexFile(id), now);
+        if (id == m_instance) scan();
+    });
 }
 
 void Content::setInstance(const QString &id)
@@ -198,16 +307,25 @@ Content::Item Content::read(const QString &path, const QString &kind)
         i.modId = o.value(QLatin1String("id")).toString();
         i.name = o.value(QLatin1String("name")).toString();
         i.version = o.value(QLatin1String("version")).toString();
+        i.needs = o.value(QLatin1String("depends")).toObject().keys();
+        for (const QJsonValue &p : o.value(QLatin1String("provides")).toArray()) i.gives << p.toString();
     } else if (z.contains(quilt)) {
         const QJsonObject o = QJsonDocument::fromJson(z.value(quilt)).object().value(QLatin1String("quilt_loader")).toObject();
         i.modId = o.value(QLatin1String("id")).toString();
         i.name = o.value(QLatin1String("metadata")).toObject().value(QLatin1String("name")).toString();
+        for (const QJsonValue &d : o.value(QLatin1String("depends")).toArray()) i.needs << (d.isString() ? d.toString() : d.toObject().value(QLatin1String("id")).toString()).section(u':', -1);
+        for (const QJsonValue &p : o.value(QLatin1String("provides")).toArray()) i.gives << (p.isString() ? p.toString() : p.toObject().value(QLatin1String("id")).toString()).section(u':', -1);
         i.version = o.value(QLatin1String("version")).toString();
     } else if (z.contains(neo) || z.contains(forge)) {
         const QString t = QString::fromUtf8(z.value(z.contains(neo) ? neo : forge));
         i.modId = toml(t, "modId");
         i.name = toml(t, "displayName");
         i.version = toml(t, "version");
+        // [[dependencies.thismod]] followed by modId = "that". Also those it can do without: better one too many.
+        static const QRegularExpression dep(QStringLiteral("\\[\\[\\s*dependencies[^\\]]*\\]\\][^\\[]*?modId\\s*=\\s*[\"']([^\"']+)"));
+        for (auto it = dep.globalMatch(t); it.hasNext();) i.needs << it.next().captured(1);
+        static const QRegularExpression own(QStringLiteral("\\[\\[\\s*mods\\s*\\]\\][^\\[]*?modId\\s*=\\s*[\"']([^\"']+)"));
+        for (auto it = own.globalMatch(t); it.hasNext();) i.gives << it.next().captured(1);
     } else if (z.contains(old)) {
         const QJsonDocument d = QJsonDocument::fromJson(z.value(old));
         const QJsonObject o = (d.isArray() ? d.array() : d.object().value(QLatin1String("modList")).toArray()).first().toObject();
@@ -219,6 +337,7 @@ Content::Item Content::read(const QString &path, const QString &kind)
         static const QRegularExpression re(QStringLiteral("^Implementation-Version: *(\\S+)"), QRegularExpression::MultilineOption);
         i.version = re.match(QString::fromUtf8(z.value(manifest))).captured(1);
     }
+    if (!i.modId.isEmpty()) i.gives << i.modId;
     if (i.name.isEmpty()) i.name = i.modId.isEmpty() ? base : i.modId;
     return i;
 }
@@ -259,6 +378,8 @@ void Content::scan()
                 i.icon = o.value(QLatin1String("icon")).toString();
                 i.versionId = o.value(QLatin1String("version")).toString();
                 i.sha1 = o.value(QLatin1String("sha1")).toString();
+                i.locked = o.value(QLatin1String("locked")).toBool();
+                i.library = o.value(QLatin1String("library")).toBool();
                 i.channel = o.value(QLatin1String("channel")).toString();
                 i.details = o.contains(QLatin1String("games"));
                 for (const QJsonValue &g : o.value(QLatin1String("games")).toArray()) i.games << g.toString();
@@ -287,7 +408,11 @@ void Content::scan()
                 self->endResetModel();
             }
             self->m_busy = false;
+            self->findSpare();
+            if (!items.isEmpty()) emit self->dataChanged(self->QAbstractListModel::index(0), self->QAbstractListModel::index(int(items.size()) - 1));
             emit self->loaded();
+            emit self->updatesChanged();
+            self->learnLibraries();
             self->identify();
             self->checkUpdates();
         }, Qt::QueuedConnection);
@@ -307,19 +432,39 @@ void Content::identify()
     if (paths.isEmpty()) return;
     QPointer<Content> self(this);
     QThreadPool::globalInstance()->start([self, paths, id = m_instance, place = place()] {
+        // The ones it didn't know aren't read through again at every start; it's asked again after a week.
+        const QJsonObject before = Util::readJson(askedFile(id));
+        const qint64 now = QDateTime::currentSecsSinceEpoch();
         QHash<QString, QString> byHash; // checksum -> name in the index
-        for (const QString &p : paths) byHash.insert(Util::sha1OfFile(p), place + u'/' + plain(QFileInfo(p).fileName()));
+        QJsonObject asked;
+        for (const QString &p : paths) {
+            const QFileInfo f(p);
+            const QString name = place + u'/' + plain(f.fileName()), stamp = QStringLiteral("%1 %2").arg(f.size()).arg(f.lastModified().toMSecsSinceEpoch());
+            const QJsonObject o = before.value(name).toObject();
+            if (o.value(QLatin1String("file")).toString() == stamp && qAbs(now - o.value(QLatin1String("when")).toInteger()) < 7 * 86400) continue;
+            byHash.insert(Util::sha1OfFile(p), name);
+            asked.insert(name, QJsonObject{ { "file", stamp }, { "when", now } });
+        }
         byHash.remove(QString());
-        QMetaObject::invokeMethod(qApp, [self, byHash, id] {
+        QMetaObject::invokeMethod(qApp, [self, byHash, asked, id] {
             if (!self || byHash.isEmpty()) return;
             QNetworkRequest q = Util::request(QUrl(QStringLiteral("https://api.modrinth.com/v2/version_files")));
             q.setHeader(QNetworkRequest::ContentTypeHeader, QStringLiteral("application/json"));
             const QJsonObject body{ { "algorithm", "sha1" }, { "hashes", QJsonArray::fromStringList(byHash.keys()) } };
             QNetworkReply *r = self->m_net->post(q, QJsonDocument(body).toJson(QJsonDocument::Compact));
-            connect(r, &QNetworkReply::finished, self, [self, r, byHash, id] {
+            connect(r, &QNetworkReply::finished, self, [self, r, byHash, asked, id] {
                 r->deleteLater();
                 const QJsonObject found = QJsonDocument::fromJson(r->readAll()).object();
-                if (r->error() != QNetworkReply::NoError || found.isEmpty()) return;
+                if (r->error() != QNetworkReply::NoError) return;
+                if (self->m_store->find(id)) {
+                    QJsonObject o = Util::readJson(askedFile(id));
+                    for (auto it = byHash.begin(); it != byHash.end(); ++it) {
+                        if (found.contains(it.key())) o.remove(it.value());
+                        else o.insert(it.value(), asked.value(it.value()));
+                    }
+                    Util::writeJson(askedFile(id), o);
+                }
+                if (found.isEmpty()) return;
                 QSet<QString> ids;
                 for (const QJsonValue &v : found) ids.insert(v.toObject().value(QLatin1String("project_id")).toString());
                 QUrl u(QStringLiteral("https://api.modrinth.com/v2/projects"));

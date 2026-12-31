@@ -156,7 +156,8 @@ static void collect(const QJsonArray &args, const Features &features, QStringLis
 QStringList arguments(const QJsonObject &version, const Launch &l)
 {
     const Features features{ { QStringLiteral("is_quick_play_singleplayer"), !l.world.isEmpty() },
-                             { QStringLiteral("has_quick_plays_support"), !l.world.isEmpty() },
+                             { QStringLiteral("is_quick_play_multiplayer"), !l.server.isEmpty() },
+                             { QStringLiteral("has_quick_plays_support"), !l.world.isEmpty() || !l.server.isEmpty() },
                              { QStringLiteral("is_demo_user"), l.demo },
                              { QStringLiteral("has_custom_resolution"), l.width > 0 && l.height > 0 } };
     const QHash<QString, QString> vars{
@@ -176,6 +177,7 @@ QStringList arguments(const QJsonObject &version, const Launch &l)
         { "version_type", version.value(QLatin1String("type")).toString() },
         { "user_properties", "{}" },
         { "quickPlaySingleplayer", l.world },
+        { "quickPlayMultiplayer", l.server },
         { "quickPlayPath", l.quickPlayLog },
         { "resolution_width", QString::number(l.width) },
         { "resolution_height", QString::number(l.height) },
@@ -225,6 +227,12 @@ QStringList arguments(const QJsonObject &version, const Launch &l)
     for (const QString &a : std::as_const(jvm)) out << fill(a);
     out << version.value(QLatin1String("mainClass")).toString();
     for (const QString &a : std::as_const(game)) out << fill(a);
+    if (!l.server.isEmpty() && !out.contains(QLatin1String("--quickPlayMultiplayer"))) { // before 1.20
+        const bool six = l.server.startsWith(u'[');
+        const qsizetype cut = six ? l.server.indexOf(u']') + 1 : l.server.contains(u':') ? l.server.indexOf(u':') : l.server.size();
+        out << QStringLiteral("--server") << (six ? l.server.mid(1, cut - 2) : l.server.left(cut))
+            << QStringLiteral("--port") << (cut < l.server.size() ? l.server.mid(cut + 1) : QStringLiteral("25565"));
+    }
     return out;
 }
 
