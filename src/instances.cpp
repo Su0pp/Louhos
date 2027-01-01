@@ -277,6 +277,8 @@ QStringList InstanceStore::ids() const
     return out;
 }
 
+static constexpr qint64 MaxPicture = 32 * 1024 * 1024;
+
 bool InstanceStore::setPicture(const QString &id, const QByteArray &data)
 {
     const int n = index(id);
@@ -295,13 +297,32 @@ bool InstanceStore::setPicture(const QString &id, const QByteArray &data)
     return true;
 }
 
-void InstanceStore::pickPicture(const QString &id)
+void InstanceStore::askPicture(const std::function<void(const QString &path)> &then)
 {
     FilePicker::open(tr("Choose a picture"), false, tr("Pictures"), { QStringLiteral("*.png"), QStringLiteral("*.jpg"), QStringLiteral("*.jpeg"), QStringLiteral("*.webp"), QStringLiteral("*.gif"), QStringLiteral("*.svg") },
-        [this, id](const QString &p) {
+        then, [this] { emit failed(tr("The system file picker isn't available (it needs xdg-desktop-portal).")); });
+}
+
+void InstanceStore::pickPicture(const QString &id)
+{
+    askPicture([this, id](const QString &p) { usePicture(id, p); });
+}
+
+void InstanceStore::choosePicture()
+{
+    askPicture([this](const QString &p) {
         QFile f(p);
-        if (!f.open(QIODevice::ReadOnly) || !setPicture(id, f.read(32 * 1024 * 1024))) emit failed(tr("%1 couldn't be read as a picture.").arg(QFileInfo(p).fileName()));
-    }, [this] { emit failed(tr("The system file picker isn't available (it needs xdg-desktop-portal).")); });
+        if (!f.open(QIODevice::ReadOnly) || QImage::fromData(f.read(MaxPicture)).isNull()) emit failed(tr("%1 couldn't be read as a picture.").arg(QFileInfo(p).fileName()));
+        else emit pictureChosen(p);
+    });
+}
+
+bool InstanceStore::usePicture(const QString &id, const QString &path)
+{
+    QFile f(path);
+    if (f.open(QIODevice::ReadOnly) && setPicture(id, f.read(MaxPicture))) return true;
+    emit failed(tr("%1 couldn't be read as a picture.").arg(QFileInfo(path).fileName()));
+    return false;
 }
 
 bool InstanceStore::trash(const QString &id)

@@ -92,6 +92,7 @@ private:
         bool following = false, picked = false, lock = false;
         QHash<QString, QString> set; // project -> name: several at once, each only if there's one that fits
         QStringList left;            // names of those without
+        int there = 0;               // how many of them are installed already
         QVector<Want> queue;
         QSet<QString> have;
         QSet<QString> replacing; // projects being updated

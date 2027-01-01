@@ -1,4 +1,5 @@
 #pragma once
+#include <functional>
 #include <QAbstractListModel>
 #include <QDateTime>
 #include <QVariantMap>
@@ -59,6 +60,8 @@ public:
     // Any format Qt can read. False if it can't.
     bool setPicture(const QString &id, const QByteArray &data);
     Q_INVOKABLE void pickPicture(const QString &id);
+    Q_INVOKABLE void choosePicture(); // for an instance that isn't made yet, see pictureChosen
+    Q_INVOKABLE bool usePicture(const QString &id, const QString &path);
     void discard(const QString &id);
     void set(const Instance &i); // everything but its state
     Q_INVOKABLE void update(const QString &id, const QVariantMap &values);
@@ -75,8 +78,10 @@ signals:
     void countChanged();
     void instanceChanged(const QString &id);
     void failed(const QString &message);
+    void pictureChosen(const QString &path);
 
 private:
+    void askPicture(const std::function<void(const QString &path)> &then);
     int index(const QString &id) const;
     QVariantMap map(const Instance &i) const;
     bool save(const Instance &i);

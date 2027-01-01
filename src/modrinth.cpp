@@ -401,13 +401,16 @@ void Modrinth::addPerformance(const QString &instance)
     // Sodium was never made for Forge; Embeddium is the same idea for it.
     const std::pair<const char *, const char *> all[] = { i->loader == QLatin1String("forge") ? std::pair("sk9rgfiA", "Embeddium") : std::pair("AANobbMI", "Sodium"), { "gvQqBUqZ", "Lithium" },
         { "uXXizFIs", "FerriteCore" }, { "NNAgCjsB", "Entity Culling" }, { "5ZwdcRci", "ImmediatelyFast" }, { "nmDcB62a", "ModernFix" } };
+    const QStringList ids = m_content->modIds(instance);
     for (const auto &[id, name] : all) {
         const QString p = QLatin1String(id);
-        if (j->have.contains(p) || (i->loader == QLatin1String("forge") && p == QLatin1String("gvQqBUqZ"))) continue;
+        if (i->loader == QLatin1String("forge") && p == QLatin1String("gvQqBUqZ")) continue;
+        // Files from elsewhere are only known by the ID in them.
+        if (j->have.contains(p) || ids.contains(QString::fromLatin1(name).remove(u' ').toLower())) { j->have.insert(p); ++j->there; continue; }
         j->set.insert(p, QLatin1String(name));
         j->queue << Want{ p, {} };
     }
-    if (j->queue.isEmpty()) { emit message(tr("They're all there already."), false); return; }
+    if (j->queue.isEmpty()) { emit message(tr("All of the performance mods are installed already."), false); return; }
     m_jobs.insert(key, j);
     touch();
     emit message(tr("Getting the performance mods"), false);
@@ -455,7 +458,11 @@ void Modrinth::follow(const QString &instance, const QHash<QString, QString> &ve
 void Modrinth::step(const JobPtr &j)
 {
     if (j->queue.isEmpty()) {
-        if (j->versions.isEmpty() && !j->set.isEmpty()) end(j, tr("None of the performance mods has a version for Minecraft %1.").arg(j->game));
+        if (j->versions.isEmpty() && !j->set.isEmpty()) {
+            j->left.sort();
+            if (j->there) end(j, {}, tr("Every performance mod that's out for Minecraft %1 is installed already. No version yet: %2.").arg(j->game, j->left.join(QStringLiteral(", "))));
+            else end(j, tr("None of the performance mods has a version for Minecraft %1.").arg(j->game));
+        }
         else fetch(j);
         return;
     }

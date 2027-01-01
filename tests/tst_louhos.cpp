@@ -2386,7 +2386,9 @@ private slots:
         QByteArray png;
         QBuffer buf(&png);
         img.save(&buf, "PNG");
-        QVERIFY(m_core->instances()->setPicture(id, png));
+        QVERIFY(!m_core->instances()->usePicture(id, game + "/config/x.txt") && m_core->instances()->find(id)->picture.isEmpty());
+        Util::writeFile(m_dir.path() + "/a #1 50%.png", png);
+        QVERIFY(m_core->instances()->usePicture(id, m_dir.path() + "/a #1 50%.png") && QFileInfo::exists(m_core->instances()->find(id)->picturePath()));
         QSignalSpy msg(m_core, &Core::message), made(m_core->packs(), &Packs::created);
         m_core->packs()->copy(id, "", false, true);
         QCOMPARE(m_core->instances()->find(id)->state, QString("preparing")); // not to be played now
@@ -2431,11 +2433,30 @@ private slots:
         QTRY_COMPARE(msg.size(), 2); // it's getting them, and it's done
         QCOMPARE(msg.last().first().toString(), QString("2 performance mods are installed. No version yet for 26.3: Entity Culling, FerriteCore, ImmediatelyFast, ModernFix."));
         QCOMPARE(tree(mods), QStringList({ "lithium.jar", "sodium.jar" }));
-        // Again: only what's missing is asked for, and there's nothing
+        // Again: only what's missing is asked for, and there's nothing. That's fine, since the others are there
         msg.clear();
         m_core->modrinth()->addPerformance(id);
         QTRY_COMPARE(msg.size(), 2);
-        QVERIFY(msg.last().at(1).toBool());
+        QCOMPARE(msg.last().first().toString(), QString("Every performance mod that's out for Minecraft 26.3 is installed already. No version yet: Entity Culling, FerriteCore, ImmediatelyFast, ModernFix."));
+        QVERIFY(!msg.last().at(1).toBool());
+        // Files from elsewhere count too, and nothing of it is there a second time
+        const QString other = m_core->instances()->create("By hand", "26.3", "release", 0, "red", "fabric", "0.20.1"), its = m_core->instances()->find(other)->gameDir() + "/mods/";
+        for (const char *n : { "sodium", "lithium", "ferritecore", "entityculling", "immediatelyfast", "modernfix" }) Util::writeFile(its + "own-" + n + ".jar", jar(QString::fromLatin1(n)));
+        m_core->content()->setInstance(other);
+        m_core->content()->setKind("mod");
+        QTRY_COMPARE(m_core->content()->modIds(other).size(), 6);
+        msg.clear();
+        m_core->modrinth()->addPerformance(other);
+        QCOMPARE(msg.size(), 1);
+        QCOMPARE(msg.first().first().toString(), QString("All of the performance mods are installed already."));
+        QCOMPARE(tree(its).size(), 6);
+        // None there and none out
+        const QString bare = m_core->instances()->create("Too new", "26.3", "release", 0, "red", "fabric", "0.20.1");
+        for (const auto &[p, name] : have) m_net.files[QStringLiteral("/api.modrinth.com/v2/project/%1/version").arg(QLatin1String(p))] = "[]";
+        msg.clear();
+        m_core->modrinth()->addPerformance(bare);
+        QTRY_COMPARE(msg.size(), 2);
+        QVERIFY(msg.last().at(1).toBool() && msg.last().first().toString().contains("None of the performance mods"));
     }
 
     void exporting()
