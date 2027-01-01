@@ -1,11 +1,13 @@
 #pragma once
 #include "instances.h"
 #include <QDate>
+#include <QHash>
 #include <QJsonObject>
 #include <QMap>
 #include <QObject>
 #include <QStringList>
 #include <QVariantMap>
+#include <functional>
 #include <qqmlregistration.h>
 
 class Accounts;
@@ -38,6 +40,8 @@ public:
     QString instance() const { return m_instance; }
     QString world() const { return m_world; }
 
+    // The logs of the instance one was copied from, by the ids asked for. The copy leaves them out.
+    std::function<QHash<QString, QString>(const QStringList &)> elsewhere;
     void record(const Instance &i, const QDateTime &from, qint64 seconds);
     Q_INVOKABLE void look(); // the page is shown
     Q_INVOKABLE void count(const QString &instance = {}, const QString &world = {});

@@ -114,7 +114,7 @@ Item {
         anchors { left: parent.left; right: parent.right; top: hint.visible ? hint.bottom : heading.bottom; bottom: parent.bottom; leftMargin: 22; rightMargin: 14; topMargin: 14 }
         clip: true
         contentHeight: stack.height + 20
-        readonly property int columns: Math.max(1, Math.floor((width - 8) / 300))
+        readonly property int columns: Math.max(1, Math.floor((width - 8) / (width > 1400 ? 350 : 300)))
         readonly property int cell: Math.floor((width - 8) / columns)
         boundsBehavior: Flickable.StopAtBounds
         interactive: false

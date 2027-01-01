@@ -15,71 +15,81 @@
   <a href="LICENSE"><img src="https://img.shields.io/badge/license-GPL--3.0-blue.svg" alt="License: GPL-3.0"></a>
 </p>
 
-Louhos is a personal, non-commercial, open-source project in early development. It needs a Microsoft
-account that owns Minecraft: Java Edition. Without one, only Minecraft's own demo mode starts.
+![The library](docs/screenshots/library.png)
+
+Louhos is a personal, non-commercial, open-source project. It needs a Microsoft account that owns Minecraft: Java
+Edition. Without one, only Minecraft's own demo mode starts.
+
+| | |
+|---|---|
+| ![Mods of an instance](docs/screenshots/mods.png) | ![Playtime and statistics](docs/screenshots/stats.png) |
+| ![The server list](docs/screenshots/servers.png) | ![Skins and capes](docs/screenshots/skins.png) |
 
 ## Features
 
+### Instances
+
 - Separate instances, each with its own Minecraft version, worlds and settings
 - Releases, snapshots, and the old alpha and beta versions from Mojang's version list
-- Fabric, NeoForge, Forge (Minecraft 1.7.2 and newer) and Quilt, in the version you pick
-- Mods, resource packs and shaders from [Modrinth](https://modrinth.com), showing only what fits the instance and
-  installing the other mods they need
-- Turning mods off and on, removing them, and dropping in files of your own, which are looked up on Modrinth by checksum
-- Modpacks from Modrinth or from an `.mrpack` file, each as an instance of its own with the modpack's picture. Moving to
-  another version of the modpack keeps the mods you added and the settings you changed
-- Any version of a mod, resource pack or shader, and keeping it there while the others are updated
-- What changed in new versions of mods and modpacks, as their makers wrote it, before you update
-- Searching the mods of an instance, and showing only those that are off, have an update, didn't come from Modrinth or
-  are libraries nothing needs any more
-- Updates for mods, resource packs and shaders, one at a time or all together. Replaced files go to the Trash, and mods
-  that aren't made for the instance's Minecraft version are marked
-- A library with search, sorting and groups, and copies of instances, with or without their worlds
-- Controls, video and sound settings and the server list in common between the instances you choose
-- Sets of mods to switch between, and a set of well-known performance mods to add to an instance
-- Before changing Minecraft version, a check of which mods have a version for it. They can change along, with the others switched off
-- A warning before starting Minecraft when two mods say they don't work together
-- Newer versions of the mod loader, with one click
-- Switching resource packs on and off, and their order (Minecraft 1.6 and newer)
-- OpenGL or Vulkan, for all instances or each one (Minecraft 26.2 and newer)
-- Undo for the mods, resource packs and shaders of an instance: what was there before each of the last 15 changes is kept
-- Importing instances from Prism Launcher, MultiMC and the official launcher, with worlds, mods and settings. They are
-  copied; the originals aren't changed
-- Worlds with their size, mode and version: back them up, restore them, add one from a zip or folder, or start Minecraft
-  right in one (1.20 and newer). Backups are ordinary zip files, and can be made automatically after playing and before
-  changing Minecraft version
-- Data packs from Modrinth for each world (Minecraft 1.13 and newer)
+- Fabric, NeoForge, Forge (Minecraft 1.7.2 and newer) and Quilt, in the version you pick, and newer versions with one click
+- A library with search, sorting and groups, copies of instances with or without their worlds, and your own picture for each
+- Importing from Prism Launcher, MultiMC and the official launcher, with worlds, mods and settings. They are copied; the
+  originals aren't changed
 - Exporting an instance as an `.mrpack`. Files on Modrinth go in as links, and you choose what else to put in
-- Minecraft's own list of servers: who's online, how many players there are and how far away the server is; adding,
-  changing and removing servers, and starting right on one (Minecraft 1.6 and newer)
-- A collection of skins with a preview that turns, putting one on, and choosing between the capes your account owns
-- Showing your capes from OptiFine, MinecraftCapes, LabyMod and Cosmetica next to them, if you switch that on
-- Screenshots, with a viewer
-- Schematics for Litematica and Create: size, blocks and picture of each, adding, renaming, and copying them to other
-  instances. A list of the materials one takes, in stacks and shulker boxes, to tick off or copy
-- A page with your playtime by day, instance and version, and what Minecraft itself counts in your worlds: what you mined,
-  crafted and killed, how far you travelled, and more
-- After a crash, what probably went wrong and a button that helps: finding a missing mod, switching off a broken one,
-  changing the memory
+- Controls, video and sound settings and the server list in common between the instances you choose
+
+### Mods, packs and shaders
+
+- Mods, modpacks, resource packs, shaders and data packs (Minecraft 1.13 and newer) from [Modrinth](https://modrinth.com),
+  showing only what fits the instance and installing the other mods they need. You can drop in files of your own too
+- Updates one at a time or all together, with what changed as the makers wrote it, or any version you pick, kept there
+  while the others are updated. Replaced files go to the Trash
+- Moving to another version of a modpack keeps the mods you added and the settings you changed
+- Before changing Minecraft version, a check of which mods have a version for it. They can change along, with the others
+  switched off
+- Undo: what was there before each of the last 15 changes is kept
+- Sets of mods to switch between, and a set of well-known performance mods to add to an instance
+- Searching an instance's mods, and showing only those that are off, have an update or are libraries nothing needs any more
+- Switching resource packs on and off, and their order (Minecraft 1.6 and newer)
+
+### When something goes wrong
+
+- A warning before starting Minecraft when two mods say they don't work together
+- After a crash, what probably went wrong and a button that helps, such as finding a missing mod
 - Finding the mod behind a problem: Louhos switches half of the mods off, you say whether the problem is still there, and
   so on until one is left, or two that don't get along
-- Switches for [GameMode](https://github.com/FeralInteractive/gamemode) and
-  [MangoHud](https://github.com/flightlessmango/MangoHud), and a choice of graphics card if there's more than one, for all
-  instances or each one. GameMode and MangoHud have to be installed
-- Your own picture for an instance, or one of the built-in looks
-- The Java version each Minecraft version asks for, downloaded from Mojang (or from nixpkgs on NixOS)
-- Every downloaded game file checked against its published checksum where there is one, and a repair button that checks them again
-- Sign-in with Microsoft in your browser. With more than one account, you switch between them on the library page
-- Minecraft in a window of the size you choose or fullscreen, for all instances or each one
-- Hiding or closing Louhos' window while you play
-- A page that shows what takes up disk space, and removes downloads no instance uses any more
-- Memory, Java arguments, wrapper command (such as `gamemoderun`) and Java for each instance
+- The game's log with search and filters, older logs and crash reports, and sharing one with a link
+- Downloaded game files are checked against their published checksums, and a repair button checks them again
+
+### Worlds, servers and schematics
+
+- Worlds with their size, mode and version: back them up, restore them, add one from a zip or folder, or start Minecraft
+  right in one (1.20 and newer). Backups are ordinary zip files, and can be made automatically
+- Minecraft's own list of servers: who's online, how many players there are and how far away the server is; adding,
+  changing and removing servers, and starting right on one (Minecraft 1.6 and newer)
+- Schematics for Litematica and Create: size, blocks and picture of each, copying them to other instances, and a list of
+  the materials one takes, in stacks and shulker boxes, to tick off or copy
+- Screenshots, with a viewer
+
+### Playing
+
+- Sign-in with Microsoft in your browser, several accounts, and starting offline once a version is installed
+- A collection of skins with a preview that turns, and the capes your account owns. Capes from OptiFine, MinecraftCapes,
+  LabyMod and Cosmetica are shown too if you switch that on
+- Playtime by day, instance and version, and what Minecraft itself counts in your worlds
+- OpenGL or Vulkan (Minecraft 26.2 and newer), [GameMode](https://github.com/FeralInteractive/gamemode),
+  [MangoHud](https://github.com/flightlessmango/MangoHud) and the graphics card, for all instances or each one. GameMode
+  and MangoHud have to be installed
+- Minecraft in a window of the size you choose or fullscreen, and hiding or closing Louhos' window while you play
+- Memory, Java arguments, a wrapper command (such as `gamescope -f --`) and Java for each instance. The Java each version
+  asks for is downloaded from Mojang (or comes from nixpkgs on NixOS)
+- What you're playing on Discord. Showing which server is a separate setting that starts switched off
+
+### On the desktop
+
 - Colours from the wallpaper set by NewShell or hyprpaper, or plain Tokyo Night
 - Instances in [Pelihalli](https://github.com/Su0pp/Pelihalli)'s library, and starting them from scripts or shortcuts
-- The game's log with search and filters for warnings and errors, older logs and crash reports, and sharing one with a link
-- What you're playing on Discord: the version or modpack, alone or on a server, and for how long. Showing which server
-  is a separate setting that starts switched off
-- Playtime, and starting offline once a version is installed and you have signed in
+- A page that shows what takes up disk space, and removes downloads no instance uses any more
 
 ## Starting an instance from elsewhere
 
@@ -103,6 +113,7 @@ The sign-in is kept in your desktop's keyring, or in a file only you can read if
 only to Microsoft, Xbox Live and Minecraft services. Louhos has no server of its own and collects no data. Mod
 searches, and the checksums of installed mods when looking for updates, go to Modrinth without your account. The faces of
 accounts come from their public skins at Mojang.
+
 Capes from other places are off until you switch them on, on the Skins page. OptiFine is then sent your player name, and
 MinecraftCapes, LabyMod and Cosmetica your player ID, each time you start Louhos and open that page. OptiFine's address has no
 encryption. Your sign-in isn't sent to any of them.
@@ -193,7 +204,7 @@ For the GameMode switch, set `programs.gamemode.enable = true;` in your system's
 | `~/.local/share/louhos/{versions,loaders,libraries,assets,java}/` | Downloaded files, shared by all instances |
 | `~/.config/louhos/louhos.conf` | Settings |
 
-`LOUHOS_DATA_DIR` moves the first two somewhere else.
+`LOUHOS_DATA_DIR` moves everything but the settings somewhere else.
 
 If you close the window while a game is running, Louhos stays in the background until the game ends.
 

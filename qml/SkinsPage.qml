@@ -114,7 +114,7 @@ Item {
             Behavior on color { ColorAnimation { duration: Theme.durEffects } }
             Behavior on radius { NumberAnimation { duration: Theme.durFastSpatial; easing.type: Easing.BezierSpline; easing.bezierCurve: Theme.curveFastSpatial } }
             Item { id: holder; anchors { fill: parent; margins: 12; bottomMargin: 38 } }
-            Label { anchors { left: parent.left; right: parent.right; bottom: parent.bottom; margins: 12 } horizontalAlignment: Text.AlignHCenter; elide: Text.ElideRight; text: card.label; font.pixelSize: Theme.textSm; font.weight: Font.Medium; color: card.picked ? Theme.secondaryContainerText : Theme.textVariant }
+            Label { anchors { left: parent.left; right: parent.right; bottom: parent.bottom; margins: 12; leftMargin: 6; rightMargin: 6 } horizontalAlignment: Text.AlignHCenter; elide: Text.ElideRight; text: card.label; font.pixelSize: Theme.textSm; font.weight: Font.Medium; color: card.picked ? Theme.secondaryContainerText : Theme.textVariant }
             MouseArea { id: area; anchors.fill: parent; hoverEnabled: true; cursorShape: Qt.PointingHandCursor; onClicked: card.clicked() }
             Rectangle { visible: card.worn; x: 10; y: 10; width: 24; height: 24; radius: 12; color: Theme.green; Text { anchors.centerIn: parent; text: Icons.check; font.family: Theme.iconFont; font.pixelSize: 15; color: Theme.bgDark } }
             Column { id: more; readonly property bool hovered: hover.hovered; visible: card.hovered || card.activeFocus; anchors { right: parent.right; top: parent.top; margins: 4 } HoverHandler { id: hover } }

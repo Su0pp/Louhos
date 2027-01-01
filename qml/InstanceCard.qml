@@ -41,7 +41,7 @@ Item {
             anchors { left: tile.right; leftMargin: 14; right: play.left; rightMargin: 10; verticalCenter: tile.verticalCenter }
             spacing: 4
             Label { width: parent.width; text: cell.game.name || ""; font.pixelSize: 17; font.weight: Font.Medium; elide: Text.ElideRight }
-            Label { width: parent.width; text: Format.versionLine(cell.game.version, cell.game.loader, ""); color: Theme.textVariant; elide: Text.ElideRight }
+            Label { width: parent.width; text: (cell.game.version || "") + (cell.game.loader ? ", " + Core.loaders.title(cell.game.loader) : ""); color: Theme.textVariant; elide: Text.ElideRight }
         }
         PlayButton {
             id: play

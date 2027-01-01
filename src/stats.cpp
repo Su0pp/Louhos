@@ -78,28 +78,53 @@ QMap<QString, QMap<QString, qint64>> Stats::fromLogs(const QString &dir, const Q
 void Stats::look()
 {
     count(m_instance, m_world);
-    QVector<Instance> todo;
-    for (const QString &id : m_store->ids())
-        if (const Instance *i = m_store->find(id); i && !m_data.value(key(*i)).toObject().value(QLatin1String("logs")).toBool()) todo << *i;
+    struct Todo { Instance i; bool own = false; QString other; };
+    QVector<Todo> todo;
+    QStringList copies;
+    for (const QString &id : m_store->ids()) {
+        const Instance *i = m_store->find(id);
+        if (!i) continue;
+        const QJsonObject d = m_data.value(key(*i)).toObject();
+        qint64 dated = 0;
+        const QJsonObject days = d.value(QLatin1String("days")).toObject();
+        for (const QJsonValue &day : days) { const QJsonObject v = day.toObject(); for (const QJsonValue &n : v) dated += n.toInteger(); }
+        if (i->playSeconds - dated > 3600 && !d.value(QLatin1String("elsewhere")).toBool()) copies << id;
+        todo << Todo{ *i, !d.value(QLatin1String("logs")).toBool(), {} };
+    }
+    if (!m_reading && elsewhere && !copies.isEmpty()) {
+        const QHash<QString, QString> from = elsewhere(copies);
+        for (Todo &t : todo) t.other = from.value(t.i.id);
+    }
+    todo.removeIf([](const Todo &t) { return !t.own && t.other.isEmpty(); });
     if (m_reading || todo.isEmpty()) return;
     m_reading = true;
     emit changed();
     QPointer<Stats> self(this);
     QThreadPool::globalInstance()->start([self, todo] {
-        QVector<QMap<QString, QMap<QString, qint64>>> found;
-        for (const Instance &i : todo) found << fromLogs(i.gameDir() + QStringLiteral("/logs"), i.version);
+        using Days = QMap<QString, QMap<QString, qint64>>;
+        QVector<std::pair<Days, Days>> found;
+        for (const Todo &t : todo) found << std::pair(t.own ? fromLogs(t.i.gameDir() + QStringLiteral("/logs"), t.i.version) : Days(), t.other.isEmpty() ? Days() : fromLogs(t.other, t.i.version));
         QMetaObject::invokeMethod(qApp, [self, todo, found] {
             if (!self) return;
             for (int n = 0; n < todo.size(); ++n) {
-                const QString k = key(todo.at(n));
-                const QStringList counted = self->m_data.value(k).toObject().value(QLatin1String("days")).toObject().keys(); // these are exact
-                for (auto day = found.at(n).cbegin(); day != found.at(n).cend(); ++day)
-                    if (!counted.contains(day.key()))
-                        for (auto v = day->cbegin(); v != day->cend(); ++v) self->add(k, todo.at(n), day.key(), v.key(), v.value());
+                const Instance &i = todo.at(n).i;
+                const QString k = key(i);
+                const auto counted = [&] { return self->m_data.value(k).toObject().value(QLatin1String("days")).toObject().keys(); }; // sorted, as the dates are
+                const auto take = [&](const Days &days, const std::function<bool(const QString &)> &wanted) {
+                    for (auto day = days.cbegin(); day != days.cend(); ++day)
+                        if (wanted(day.key()))
+                            for (auto v = day->cbegin(); v != day->cend(); ++v) self->add(k, i, day.key(), v.key(), v.value());
+                };
+                const QStringList exact = counted();
+                take(found.at(n).first, [&exact](const QString &d) { return !exact.contains(d); });
+                // The original may have been played after the copy was made, which isn't this one's time.
+                const QString first = counted().value(0);
+                take(found.at(n).second, [&first](const QString &d) { return first.isEmpty() || d < first; });
                 QJsonObject one = self->m_data.value(k).toObject();
                 one.insert(QLatin1String("logs"), true);
-                one.insert(QLatin1String("id"), todo.at(n).id);
-                one.insert(QLatin1String("name"), todo.at(n).name);
+                if (!todo.at(n).other.isEmpty()) one.insert(QLatin1String("elsewhere"), true);
+                one.insert(QLatin1String("id"), i.id);
+                one.insert(QLatin1String("name"), i.name);
                 self->m_data.insert(k, one);
             }
             self->m_reading = false;

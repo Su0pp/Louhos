@@ -720,22 +720,42 @@ void Packs::scan()
     if (m_scanning) return;
     m_scanning = true;
     emit foundChanged();
+    m_found = look();
+    m_scanning = false;
+    emit foundChanged();
+}
+
+QVector<Packs::Found> Packs::look() const
+{
     const QString home = QDir::homePath(), data = QStandardPaths::writableLocation(QStandardPaths::GenericDataLocation);
     const QStringList places = QStringList{
         data + QStringLiteral("/PrismLauncher"), home + QStringLiteral("/.var/app/org.prismlauncher.PrismLauncher/data/PrismLauncher"),
         data + QStringLiteral("/multimc"), data + QStringLiteral("/PolyMC"), home + QStringLiteral("/.minecraft"),
         home + QStringLiteral("/.var/app/com.mojang.Minecraft/.minecraft"), home + QStringLiteral("/.var/app/com.mojang.Minecraft/data/minecraft") } + m_extra;
     // Small files only, but on this thread's version list, so it's done here.
-    m_found.clear();
+    QVector<Found> out;
     QSet<QString> seen;
     for (const QString &p : places) {
         const QString real = QFileInfo(p).canonicalFilePath();
         if (real.isEmpty() || seen.contains(real)) continue;
         seen.insert(real);
-        m_found += readFolder(real, m_list);
+        out += readFolder(real, m_list);
     }
-    m_scanning = false;
-    emit foundChanged();
+    return out;
+}
+
+QHash<QString, QString> Packs::logsOf(const QStringList &instances) const
+{
+    QHash<QString, QString> out;
+    const QVector<Found> all = look();
+    for (const QString &id : instances) {
+        const Instance *i = m_store->find(id);
+        QStringList dirs;
+        // The official launcher has one folder for everything, so its logs could be of any instance.
+        for (const Found &f : all) if (i && !f.official && f.instance.name == i->name && QFileInfo(f.folder + QStringLiteral("/logs")).isDir()) dirs << f.folder + QStringLiteral("/logs");
+        if (dirs.size() == 1) out.insert(id, dirs.first());
+    }
+    return out;
 }
 
 void Packs::pickFolder()

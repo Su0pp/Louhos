@@ -1788,6 +1788,25 @@ private slots:
         QVERIFY(!s->reading());
         QTRY_VERIFY(!s->counting());
 
+        // An imported one gets the days from the logs of its original, up to where its own begin
+        const QString copy = m_core->instances()->create("From Prism", "26.3", "release", 0, "red"), prism = m_dir.path() + "/elsewhere/orig/";
+        Util::writeFile(m_dir.path() + "/.qttest/share/PrismLauncher/prismlauncher.cfg", "[General]\nInstanceDir=" + (m_dir.path() + "/elsewhere").toUtf8() + "\n");
+        Util::writeFile(prism + "instance.cfg", "InstanceType=OneSix\nname=From Prism\n");
+        Util::writeFile(prism + "mmc-pack.json", "{\"components\":[{\"uid\":\"net.minecraft\",\"version\":\"26.3\"}]}");
+        for (const char *d : { "2025-11-01", "2025-11-09" }) Util::writeFile(prism + "minecraft/logs/" + d + "-1.log.gz", gz("[10:00:00] [main/INFO]: x\n[11:00:00] [x]: y\n"));
+        m_core->instances()->addPlaytime(copy, 9000);
+        s->record(*m_core->instances()->find(copy), QDateTime(QDate(2025, 11, 5), QTime(12, 0)), 60);
+        const auto copied = [&] { const O all = Util::readJson(Util::path("playtime.json")); for (const QString &k : all.keys()) if (k.startsWith(copy + "@")) return all.value(k).toObject().value("days").toObject(); return O(); };
+        s->look();
+        QTRY_VERIFY(!s->reading() && !s->counting());
+        QCOMPARE(copied().keys(), QStringList({ "2025-11-01", "2025-11-05" }));
+        QCOMPARE(copied().value("2025-11-01").toObject().value("26.3").toInt(), 3600);
+        s->look();
+        QVERIFY(!s->reading());
+        QTRY_VERIFY(!s->counting());
+        QDir(prism).removeRecursively();
+        i = m_core->instances()->find(id); // the list has grown
+
         const auto day = [](qint64 n, const char *v = "26.3") { return O{ { QString::fromLatin1(v), n } }; };
         const O data{ { key, O{ { "id", id }, { "name", "old name" }, { "days", O{ { "2026-03-01", day(100) }, { "2026-03-02", day(200, "1.12.2") }, { "2026-03-04", day(50) }, { "2025-01-01", day(7) } } } } },
                       { "gone@1", O{ { "id", "gone" }, { "name", "Gone" }, { "days", O{ { "2026-03-03", day(1000) } } } } } };

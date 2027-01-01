@@ -76,7 +76,12 @@ Item {
                         spacing: 3
                         Label { anchors.right: parent.right; font.pixelSize: 14; font.weight: Font.Medium; color: row.on ? Theme.green : row.asking ? Theme.dark5 : Theme.red
                                 text: row.on ? (row.online < 0 ? qsTr("Online") : row.max < 0 ? row.online : qsTr("%1 of %2").arg(row.online.toLocaleString(Qt.locale("en"), "f", 0)).arg(row.max.toLocaleString(Qt.locale("en"), "f", 0))) : row.asking ? "" : qsTr("Offline") }
-                        Label { visible: row.on; anchors.right: parent.right; width: Math.min(implicitWidth, 150); elide: Text.ElideRight; font.pixelSize: Theme.textSm; color: Theme.dark5; text: [row.version, row.ms >= 0 ? qsTr("%1 ms").arg(row.ms) : ""].filter(s => s).join("  ·  ") }
+                        Row {
+                            visible: row.on
+                            anchors.right: parent.right
+                            Label { width: Math.min(implicitWidth, list.width > 900 ? 240 : 100); elide: Text.ElideRight; font.pixelSize: Theme.textSm; color: Theme.dark5; text: row.version }
+                            Label { visible: row.ms >= 0; font.pixelSize: Theme.textSm; color: Theme.dark5; text: (row.version ? "  ·  " : "") + qsTr("%1 ms").arg(row.ms) }
+                        }
                     }
                 }
                 Row {

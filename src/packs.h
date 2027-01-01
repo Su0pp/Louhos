@@ -55,6 +55,7 @@ public:
     Q_INVOKABLE void installUrls(const QList<QUrl> &urls); // dropped on the window
 
     Q_INVOKABLE void scan();
+    QVector<Found> look() const; // through the folders of other launchers
     Q_INVOKABLE void pickFolder();
     Q_INVOKABLE void import(int row);
     // A second instance like this one. Its worlds and screenshots only if wanted.
@@ -62,6 +63,7 @@ public:
     bool cancel(const QString &instance); // false: nothing of ours
 
     // What another launcher has. Any folder of theirs will do.
+    QHash<QString, QString> logsOf(const QStringList &instances) const; // where the originals of imported ones keep theirs
     static QVector<Found> readFolder(const QString &folder, const VersionList *versions);
     static void readVersionId(const QString &id, Instance &i); // "fabric-loader-0.15.0-1.20.1"
     static QString copyTree(const QString &from, const QString &to, bool official, const std::shared_ptr<std::atomic<bool>> &stop,

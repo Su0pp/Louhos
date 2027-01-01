@@ -43,6 +43,7 @@ Core::Core(QObject *parent)
     connect(&m_servers, &Servers::message, this, [this](const QString &t, bool e) { emit message(t, e, {}); });
     connect(&m_skins, &Skins::message, this, [this](const QString &t, bool e) { emit message(t, e, {}); });
     connect(&m_schematics, &Schematics::message, this, [this](const QString &t, bool e) { emit message(t, e, {}); });
+    m_stats.elsewhere = [this](const QStringList &ids) { return m_packs.logsOf(ids); };
     connect(&m_shots, &Shots::message, this, [this](const QString &t, bool e) { emit message(t, e, {}); });
     connect(&m_history, &History::message, this, [this](const QString &t, bool e) { emit message(t, e, {}); });
     connect(&m_history, &History::restored, this, [this](const QString &id) { if (id == m_content.instance()) m_content.refresh(); });
