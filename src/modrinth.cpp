@@ -12,13 +12,15 @@
 #include <QFileInfo>
 #include <QJsonDocument>
 #include <QNetworkReply>
+#include <QRegularExpression>
 #include <QUrlQuery>
+#include <algorithm>
 
 static constexpr int Page = 30;
 static QString list(const QStringList &l) { return QString::fromUtf8(QJsonDocument(QJsonArray::fromStringList(l)).toJson(QJsonDocument::Compact)); }
 
 Modrinth::Modrinth(QNetworkAccessManager *net, InstanceStore *store, Content *content, QObject *parent)
-    : QAbstractListModel(parent), m_net(net), m_store(store), m_content(content)
+    : QAbstractListModel(parent), m_net(net), m_store(store), m_content(content), m_tags(usualTags())
 {
     m_typing.setSingleShot(true);
     m_typing.setInterval(300);
@@ -89,6 +91,9 @@ void Modrinth::open(const QString &instance, const QString &kind)
     m_world = kind == QLatin1String("datapack") ? m_content->world() : QString();
     m_query.clear();
     emit queryChanged();
+    emit filtersChanged();
+    emit groupsChanged();
+    loadTags();
     search(true);
 }
 
@@ -98,6 +103,165 @@ void Modrinth::setQuery(const QString &q)
     m_query = q;
     emit queryChanged();
     m_typing.start();
+}
+
+// ---- Filters
+
+const QVector<Modrinth::Tag> &Modrinth::usualTags()
+{
+    static const QVector<Tag> all = [] {
+        QVector<Tag> t;
+        const auto add = [&t](const char *kind, const char *header, const char *names) {
+            for (const QString &n : QString::fromLatin1(names).split(u' ')) t << Tag{ n, QLatin1String(kind), QLatin1String(header) };
+        };
+        add("mod", "categories", "adventure cursed decoration economy equipment food game-mechanics library magic management minigame mobs optimization social storage technology transportation utility worldgen");
+        add("modpack", "categories", "adventure challenging combat kitchen-sink lightweight magic multiplayer optimization quests technology");
+        add("resourcepack", "categories", "combat cursed decoration modded realistic simplistic themed tweaks utility vanilla-like");
+        add("resourcepack", "features", "audio blocks core-shaders entities environment equipment fonts gui items locale models");
+        add("resourcepack", "resolutions", "8x- 16x 32x 48x 64x 128x 256x 512x+");
+        add("shader", "categories", "cartoon cursed fantasy realistic semi-realistic vanilla-like");
+        add("shader", "features", "atmosphere bloom colored-lighting foliage path-tracing pbr reflections shadows");
+        add("shader", "performance impact", "potato low medium high screenshot");
+        return t;
+    }();
+    return all;
+}
+
+QString Modrinth::tagTitle(const QString &name)
+{
+    static const QHash<QString, QString> special{ { "gui", "GUI" }, { "pbr", "PBR" }, { "worldgen", tr("World generation") }, { "locale", tr("Language") }, { "8x-", tr("8x or less") }, { "512x+", tr("512x or more") }, { "screenshot", tr("For screenshots") }, { "potato", tr("Very low") } };
+    if (special.contains(name)) return special.value(name);
+    QString s = name;
+    if (!s.endsWith(QLatin1String("-like")) && !s.startsWith(QLatin1String("semi-"))) s.replace(u'-', u' ');
+    if (!s.isEmpty()) s[0] = s.at(0).toUpper();
+    return s;
+}
+
+void Modrinth::loadTags()
+{
+    if (m_asked) return;
+    m_asked = true;
+    get(QStringLiteral("tag/category"), {}, [this](const QJsonDocument &d, int, const QString &error) {
+        QVector<Tag> all;
+        for (const QJsonValue &v : d.array()) {
+            const QJsonObject o = v.toObject();
+            const Tag t{ o.value(QLatin1String("name")).toString(), o.value(QLatin1String("project_type")).toString(), o.value(QLatin1String("header")).toString() };
+            if (!t.name.isEmpty() && !t.header.isEmpty()) all << t;
+        }
+        if (!error.isEmpty() || all.isEmpty()) { m_asked = false; return; } // next time
+        m_tags = all;
+        emit groupsChanged();
+    });
+}
+
+// Data packs are sorted like mods there.
+static QString tagKind(const QString &kind) { return kind == QLatin1String("datapack") ? QStringLiteral("mod") : kind; }
+// A pack has all its features, but of these any will do.
+static bool either(const QString &header) { return header == QLatin1String("resolutions") || header == QLatin1String("performance impact"); }
+
+QJsonArray Modrinth::facets(const QString &kind, const QString &version, const QStringList &loaders, const QVariantMap &f, const QVector<Tag> &tags)
+{
+    // Each list is joined by "or", and the lists by "and".
+    QJsonArray out{ QJsonArray{ QStringLiteral("project_type:") + kind } };
+    const QString v = version.isEmpty() ? f.value(QStringLiteral("version")).toString() : version, loader = f.value(QStringLiteral("loader")).toString(), side = f.value(QStringLiteral("side")).toString();
+    if (!v.isEmpty()) out << QJsonArray{ QStringLiteral("versions:") + v };
+    if (!loaders.isEmpty()) {
+        QJsonArray any;
+        for (const QString &l : loaders) any << QStringLiteral("categories:") + l;
+        out << any;
+    } else if (!loader.isEmpty()) out << QJsonArray{ QStringLiteral("categories:") + loader };
+    if (!side.isEmpty()) {
+        const QStringList alone{ QStringLiteral("client_or_server"), QStringLiteral("client_or_server_prefers_both") };
+        const QStringList kinds = side == QLatin1String("client") ? QStringList{ QStringLiteral("client_only"), QStringLiteral("client_only_server_optional") } + alone
+                                : side == QLatin1String("server") ? QStringList{ QStringLiteral("server_only"), QStringLiteral("server_only_client_optional"), QStringLiteral("dedicated_server_only") } + alone
+                                                                  : QStringList{ QStringLiteral("client_and_server") };
+        QJsonArray any;
+        for (const QString &k : kinds) any << QStringLiteral("environment:") + k;
+        out << any;
+    }
+    QMap<QString, QJsonArray> together;
+    for (const QString &c : f.value(QStringLiteral("categories")).toStringList()) {
+        const auto t = std::find_if(tags.cbegin(), tags.cend(), [&](const Tag &x) { return x.name == c && x.kind == tagKind(kind); });
+        if (t != tags.cend() && either(t->header)) together[t->header] << QStringLiteral("categories:") + c;
+        else out << QJsonArray{ QStringLiteral("categories:") + c };
+    }
+    for (const QJsonArray &a : std::as_const(together)) out << a;
+    return out;
+}
+
+int Modrinth::filtering() const
+{
+    const QVariantMap f = filters();
+    int n = int(f.value(QStringLiteral("categories")).toStringList().size());
+    for (const char *k : { "loader", "version", "side" }) n += !f.value(QLatin1String(k)).toString().isEmpty();
+    return n;
+}
+
+QVariantList Modrinth::groups() const
+{
+    QVariantList out;
+    const auto option = [](const QString &value, const QString &text) { return QVariant(QVariantMap{ { "value", value }, { "text", text } }); };
+    const auto group = [&out](const QString &key, const QString &title, const QVariantList &options) { out << QVariantMap{ { "key", key }, { "title", title }, { "options", options } }; };
+    // In an instance, its own version and loader decide what fits.
+    if (m_kind == QLatin1String("modpack")) {
+        QVariantList l;
+        for (const char *k : { "fabric", "neoforge", "forge", "quilt" }) l << option(QLatin1String(k), LoaderList::title(QLatin1String(k)));
+        group(QStringLiteral("loader"), tr("Mod loader"), l);
+    } else if (m_kind == QLatin1String("shader"))
+        group(QStringLiteral("loader"), tr("Made for"), { option(QStringLiteral("iris"), QStringLiteral("Iris")), option(QStringLiteral("optifine"), QStringLiteral("OptiFine")), option(QStringLiteral("canvas"), QStringLiteral("Canvas")), option(QStringLiteral("vanilla"), tr("No mod")) });
+    else if (m_kind == QLatin1String("mod"))
+        group(QStringLiteral("side"), tr("Works on"), { option(QStringLiteral("client"), tr("Client alone")), option(QStringLiteral("server"), tr("Server alone")), option(QStringLiteral("both"), tr("Needs both")) });
+    static const QHash<QString, QString> titles{ { "categories", tr("Categories") }, { "features", tr("Features") }, { "resolutions", tr("Resolution") }, { "performance impact", tr("Performance impact") } };
+    QStringList headers;
+    for (const Tag &t : m_tags) if (t.kind == tagKind(m_kind) && !headers.contains(t.header)) headers << t.header;
+    std::stable_sort(headers.begin(), headers.end(), [](const QString &a, const QString &) { return a == QLatin1String("categories"); });
+    for (const QString &h : std::as_const(headers)) {
+        QVector<Tag> in;
+        for (const Tag &t : m_tags) if (t.kind == tagKind(m_kind) && t.header == h) in << t;
+        static const QStringList impact{ QStringLiteral("potato"), QStringLiteral("low"), QStringLiteral("medium"), QStringLiteral("high"), QStringLiteral("screenshot") };
+        static const QRegularExpression size(QStringLiteral("^\\d+"));
+        std::stable_sort(in.begin(), in.end(), [&h](const Tag &a, const Tag &b) {
+            if (h == QLatin1String("resolutions")) return size.match(a.name).captured().toInt() < size.match(b.name).captured().toInt();
+            if (h == QLatin1String("performance impact")) return impact.indexOf(a.name) < impact.indexOf(b.name);
+            return tagTitle(a.name) < tagTitle(b.name);
+        });
+        QVariantList o;
+        for (const Tag &t : std::as_const(in)) o << option(t.name, tagTitle(t.name));
+        group(QStringLiteral("categories"), titles.value(h, tagTitle(h)), o);
+    }
+    return out;
+}
+
+void Modrinth::filtered(const QVariantMap &f)
+{
+    if (f == filters()) return;
+    m_filters.insert(m_kind, f);
+    emit filtersChanged();
+    search(true);
+}
+
+void Modrinth::setFilter(const QString &key, const QString &value)
+{
+    QVariantMap f = filters();
+    if (value.isEmpty()) f.remove(key);
+    else f.insert(key, value);
+    filtered(f);
+}
+
+void Modrinth::toggleCategory(const QString &name)
+{
+    QVariantMap f = filters();
+    QStringList c = f.value(QStringLiteral("categories")).toStringList();
+    if (!c.removeAll(name)) c << name;
+    if (c.isEmpty()) f.remove(QStringLiteral("categories"));
+    else f.insert(QStringLiteral("categories"), c);
+    filtered(f);
+}
+
+void Modrinth::clearFilters()
+{
+    const QVariant sort = filters().value(QStringLiteral("sort"));
+    filtered(sort.isValid() ? QVariantMap{ { "sort", sort } } : QVariantMap());
 }
 
 void Modrinth::loadMore() { if (more() && !m_reply && m_error.isEmpty()) search(false); }
@@ -121,15 +285,11 @@ void Modrinth::search(bool fresh)
         touch();
     }
     m_error.clear();
-    QJsonArray facets{ QJsonArray{ QStringLiteral("project_type:") + m_kind } };
-    if (!packs) facets << QJsonArray{ QStringLiteral("versions:") + i->version };
-    if (m_kind == QLatin1String("mod")) {
-        QJsonArray any;
-        for (const QString &l : loadersFor(m_kind, i->loader)) any << QStringLiteral("categories:") + l;
-        facets << any;
-    }
+    const QVariantMap f = filters();
+    const QJsonArray facets = Modrinth::facets(m_kind, packs ? QString() : i->version, m_kind == QLatin1String("mod") ? loadersFor(m_kind, i->loader) : QStringList(), f, m_tags);
+    const QString sort = f.value(QStringLiteral("sort")).toString();
     get(QStringLiteral("search"), { { "query", m_query.trimmed() }, { "facets", QString::fromUtf8(QJsonDocument(facets).toJson(QJsonDocument::Compact)) },
-                                   { "index", m_query.trimmed().isEmpty() ? "downloads" : "relevance" },
+                                   { "index", !sort.isEmpty() ? sort : m_query.trimmed().isEmpty() ? "downloads" : "relevance" },
                                    { "offset", QString::number(m_hits.size()) }, { "limit", QString::number(Page) } },
         [this](const QJsonDocument &d, int, const QString &error) {
         m_error = error;

@@ -42,6 +42,8 @@ Edition. Without one, only Minecraft's own demo mode starts.
 
 - Mods, modpacks, resource packs, shaders and data packs (Minecraft 1.13 and newer) from [Modrinth](https://modrinth.com),
   showing only what fits the instance and installing the other mods they need. You can drop in files of your own too
+- Filters for what you look for: categories, client or server side, resolution of resource packs, features of shaders,
+  and Minecraft version and loader of modpacks
 - Updates one at a time or all together, with what changed as the makers wrote it, or any version you pick, kept there
   while the others are updated. Replaced files go to the Trash
 - Moving to another version of a modpack keeps the mods you added and the settings you changed

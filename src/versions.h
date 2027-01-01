@@ -33,6 +33,7 @@ public:
     void setSearch(const QString &s);
     void setKind(const QString &k);
     Q_INVOKABLE void refresh();
+    Q_INVOKABLE QStringList releases() const; // the newest first
 
 signals:
     void filterChanged();

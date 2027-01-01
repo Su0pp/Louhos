@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.21)
-project(louhos VERSION 1.0.0 LANGUAGES CXX)
+project(louhos VERSION 1.1.0 LANGUAGES CXX)
 
 if(NOT CMAKE_BUILD_TYPE AND NOT CMAKE_CONFIGURATION_TYPES)
     set(CMAKE_BUILD_TYPE Release CACHE STRING "" FORCE)
@@ -19,7 +19,7 @@ endif()
 
 set(QML_NAMES Main Theme Icons Format Label Tile Field Segmented Dialog_ LookPicker PlayButton ProgressLine
     Snackbar IconButton M3Button ScrollBarM3 TipM3 WheelScroller SettingRow SettingField Switch_ ProjectIcon LoaderPicker ContentTab BrowsePage PackDialog ImportPage FabMenu MemoryField WorldsTab ShotsTab ShotViewer CrashCard AddButton RoundedImage AccountMenu Head PopMenu AskName CopyDialog ShareChooser SetsButton StoragePage InstanceCard WindowChooser HistoryDialog LogPanel ServersTab SkinsPage Changelog VersionRows VersionsDialog UpdatesDialog ShareLogDialog ExportDialog VersionPicker NewInstanceDialog
-    LibraryPage HuntDialog HuntPanel CardChooser StatsPage SchematicsTab PickDialog MaterialsDialog ClashDialog InstancePage AccountsPage SettingsPage)
+    LibraryPage HuntDialog HuntPanel CardChooser StatsPage SchematicsTab PickDialog MaterialsDialog ClashDialog FilterPanel InstancePage AccountsPage SettingsPage)
 foreach(n IN LISTS QML_NAMES)
     list(APPEND QML_PATHS qml/${n}.qml)
     set_source_files_properties(qml/${n}.qml PROPERTIES QT_RESOURCE_ALIAS ${n}.qml)

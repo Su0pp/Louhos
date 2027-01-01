@@ -88,3 +88,10 @@ void VersionList::refresh()
         emit loaded();
     });
 }
+
+QStringList VersionList::releases() const
+{
+    QStringList out;
+    for (const Entry &e : m_all) if (e.type == QLatin1String("release")) out << e.id;
+    return out;
+}

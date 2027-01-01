@@ -523,6 +523,36 @@ private slots:
         QTRY_COMPARE(c->count(), 2);
         QTRY_COMPARE(c->data(c->index(1), Qt::UserRole + 2).toString(), QString("The API"));
         QVERIFY(Content::installedProjects("modded").contains("API"));
+        QVERIFY(m->groups().size() == 2 && m->groups().last().toMap()["options"].toList().size() > 10); // there without Modrinth's list too
+        // Filters: some are joined by "or", most by "and"
+        m_net.files["/api.modrinth.com/v2/tag/category"] = QJsonDocument(A{ O{ { "name", "storage" }, { "project_type", "mod" }, { "header", "categories" } }, O{ { "name", "brand-new" }, { "project_type", "mod" }, { "header", "categories" } },
+            O{ { "name", "64x" }, { "project_type", "resourcepack" }, { "header", "resolutions" } }, O{ { "name", "512x+" }, { "project_type", "resourcepack" }, { "header", "resolutions" } }, O{ { "name", "gui" }, { "project_type", "resourcepack" }, { "header", "features" } } }).toJson();
+        m->open("modded", "mod");
+        QTRY_VERIFY(!m->groups().isEmpty() && m->groups().last().toMap()["options"].toList().size() == 2); // what Modrinth says now
+        QCOMPARE(m->groups().last().toMap()["options"].toList().at(0).toMap()["text"].toString(), QString("Brand new"));
+        const auto facets = [&] { const QByteArray q = asked.mid(asked.indexOf("facets=") + 7); return q.left(q.indexOf("]]") + 2); };
+        const auto search = [&](const std::function<void()> &change) { asked.clear(); change(); for (int k = 0; k < 200 && (asked.isEmpty() || m->busy()); ++k) QTest::qWait(10); return facets(); };
+        QCOMPARE(search([&] { m->setFilter("side", "client"); }), QByteArray("[[\"project_type:mod\"],[\"versions:26.3\"],[\"categories:fabric\"],[\"environment:client_only\",\"environment:client_only_server_optional\",\"environment:client_or_server\",\"environment:client_or_server_prefers_both\"]]"));
+        m->setFilter("side", "");
+        QCOMPARE(search([&] { m->toggleCategory("storage"); m->toggleCategory("brand-new"); }), QByteArray("[[\"project_type:mod\"],[\"versions:26.3\"],[\"categories:fabric\"],[\"categories:storage\"],[\"categories:brand-new\"]]"));
+        QVERIFY(asked.contains("index=downloads"));
+        search([&] { m->setFilter("sort", "updated"); });
+        QVERIFY(asked.contains("index=updated"));
+        QCOMPARE(m->filtering(), 2);
+        // Each kind has its own
+        search([&] { m->open("modded", "resourcepack"); });
+        QCOMPARE(m->filtering(), 0);
+        QCOMPARE(search([&] { m->toggleCategory("64x"); m->toggleCategory("gui"); m->toggleCategory("512x+"); }), QByteArray("[[\"project_type:resourcepack\"],[\"versions:26.3\"],[\"categories:gui\"],[\"categories:64x\",\"categories:512x+\"]]"));
+        search([&] { m->open({}, "modpack"); });
+        QCOMPARE(search([&] { m->setFilter("version", "1.21.1"); m->setFilter("loader", "neoforge"); }), QByteArray("[[\"project_type:modpack\"],[\"versions:1.21.1\"],[\"categories:neoforge\"]]"));
+        search([&] { m->open("modded", "mod"); });
+        QCOMPARE(m->filtering(), 2);
+        m->clearFilters();
+        QCOMPARE(m->filters(), (QVariantMap{ { "sort", "updated" } }));
+        m->setFilter("sort", "");
+        QTRY_VERIFY(!m->busy());
+        QVERIFY(Modrinth::usualTags().size() > 50);
+        QCOMPARE(Modrinth::tagTitle("kitchen-sink"), QString("Kitchen sink"));
         m_net.handlers.remove("/api.modrinth.com/v2/search");
 
         // ---- A newer Map comes out, which needs something new. Map is switched off, and stays off.

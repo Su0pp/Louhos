@@ -10,7 +10,8 @@ Item {
     property string world // the one data packs are for
     signal back
     signal packWanted(string project, string name, string icon)
-    function find(k, what) { start(k); search.text = what; store.query = what }
+    readonly property bool wide: width >= 1150 // room for the filters beside the list
+    function find(k, what) { start(k); store.clearFilters(); search.text = what; store.query = what }
     readonly property bool packs: kind === "modpack"
     readonly property var store: Core.modrinth
 
@@ -30,15 +31,70 @@ Item {
     M3Button { visible: root.packs; anchors { right: parent.right; rightMargin: 28; verticalCenter: backButton.verticalCenter } style: "tonal"; icon: Icons.folder; text: qsTr("Open a file"); onClicked: Core.packs.pickFile() }
     Field {
         id: search
-        anchors { left: parent.left; right: parent.right; top: backButton.bottom; margins: 28; topMargin: 14 }
+        anchors { left: parent.left; right: filterButton.visible ? filterButton.left : side.visible ? side.left : parent.right; top: backButton.bottom; margins: 28; topMargin: 14; rightMargin: filterButton.visible ? 8 : side.visible ? 16 : 28 }
         icon: Icons.search
         placeholderText: qsTr("Search Modrinth")
         onTextEdited: root.store.query = text
         Connections { target: root.store; function onQueryChanged() { if (search.text !== root.store.query) search.text = root.store.query } }
     }
+    M3Button {
+        id: filterButton
+        visible: !root.wide
+        anchors { right: parent.right; rightMargin: 28; verticalCenter: search.verticalCenter }
+        style: root.store.filtering ? "tonal" : "text"
+        icon: Icons.filter
+        text: root.store.filtering ? qsTr("Filters, %1").arg(root.store.filtering) : qsTr("Filters")
+        onClicked: filterDialog.open()
+    }
+    Rectangle {
+        id: side
+        visible: root.wide
+        anchors { right: parent.right; rightMargin: 28; top: search.top; bottom: parent.bottom; bottomMargin: 24 }
+        width: 320
+        radius: Theme.radiusLgx
+        color: Theme.surfaceContainerLow
+        Flickable {
+            id: sideFlick
+            anchors { fill: parent; margins: 20; rightMargin: 8; bottomMargin: 8 }
+            clip: true
+            interactive: false
+            boundsBehavior: Flickable.StopAtBounds
+            contentHeight: sidePanel.y + sidePanel.height + 12
+            ScrollBar.vertical: ScrollBarM3 {}
+            WheelScroller { flick: sideFlick }
+            Label { anchors.verticalCenter: clear.verticalCenter; text: qsTr("Filters"); font.pixelSize: 18; font.weight: Font.Medium }
+            M3Button { id: clear; anchors.right: sidePanel.right; height: 34; opacity: enabled ? 1 : 0; enabled: root.store.filtering > 0; style: "text"; text: qsTr("Clear"); onClicked: root.store.clearFilters() }
+            FilterPanel { id: sidePanel; y: 48; width: parent.width - 14; versions: root.packs; visible: side.visible }
+        }
+    }
+    Dialog_ {
+        id: filterDialog
+        title: qsTr("Filters")
+        contentItem: Column {
+            spacing: 18
+            Flickable {
+                id: dialogFlick
+                width: 480
+                height: Math.min(dialogPanel.height, (filterDialog.parent ? filterDialog.parent.height : 740) - 220)
+                contentHeight: dialogPanel.height
+                clip: true
+                interactive: false
+                boundsBehavior: Flickable.StopAtBounds
+                ScrollBar.vertical: ScrollBarM3 {}
+                WheelScroller { flick: dialogFlick }
+                FilterPanel { id: dialogPanel; width: 464; versions: root.packs }
+            }
+            Row {
+                anchors.right: parent.right
+                spacing: 8
+                M3Button { visible: root.store.filtering > 0; style: "text"; text: qsTr("Clear"); onClicked: root.store.clearFilters() }
+                M3Button { text: root.store.busy || root.store.error ? qsTr("Show") : qsTr("Show %1").arg(Format.count(root.store.total)); onClicked: filterDialog.close() }
+            }
+        }
+    }
     ListView {
         id: list
-        anchors { left: search.left; right: parent.right; rightMargin: 28; top: search.bottom; topMargin: 14; bottom: parent.bottom }
+        anchors { left: search.left; right: side.visible ? side.left : parent.right; rightMargin: side.visible ? 16 : 28; top: search.bottom; topMargin: 14; bottom: parent.bottom }
         clip: true
         interactive: false
         boundsBehavior: Flickable.StopAtBounds
@@ -106,8 +162,9 @@ Item {
             horizontalAlignment: Text.AlignHCenter
             wrapMode: Text.Wrap
             color: Theme.textVariant
-            text: root.store.error || (root.packs ? qsTr("No modpack matches") : qsTr("Nothing on Modrinth fits. Newer Minecraft versions can take a while to get their mods."))
+            text: root.store.error || (root.store.filtering ? qsTr("Nothing matches all of the filters.") : root.packs ? qsTr("No modpack matches") : qsTr("Nothing on Modrinth fits. Newer Minecraft versions can take a while to get their mods."))
         }
+        M3Button { visible: root.store.error === "" && root.store.filtering > 0; anchors.horizontalCenter: parent.horizontalCenter; style: "tonal"; text: qsTr("Clear the filters"); onClicked: root.store.clearFilters() }
         M3Button { visible: root.store.error !== ""; anchors.horizontalCenter: parent.horizontalCenter; style: "tonal"; icon: Icons.refresh; text: qsTr("Try again"); onClicked: root.store.retry() }
     }
     VersionsDialog { id: pickVersion }
